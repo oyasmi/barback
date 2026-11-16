@@ -1,49 +1,66 @@
-# Barback
+<div align="center">
 
-[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](../LICENSE)
-![Platform](https://img.shields.io/badge/platform-macOS%2013%2B%20(Apple%20Silicon)-lightgrey)
-![Swift](https://img.shields.io/badge/Swift-6-orange)
+<img src="Resources/icon-source/icon_1024.png" width="88" height="88" alt="Barback Icon" />
 
-> 常驻状态栏的 App，帮你看住 Mac 上跑着的后台程序：挂了自动重启，状态一眼看清，重启和看日志两次点击搞定。
+# Barback for macOS
 
-中文 · [English](README.en.md)
+**常驻状态栏的轻量级后台进程管理器**  
+把长年跑在 Mac 上的本地服务与脚本交给它看着：挂了自动重启，状态一眼看清，重启与看日志两次点击搞定。
 
-Barback 是一个常驻状态栏的进程管理器：把你长年跑在 Mac 上的本地服务、隧道、模型推理、同步守护进程交给它看着，挂了自动重启，状态一眼可见，重启和看日志各只要两次点击。名字取自吧台助理（barback），也双关 macOS 的 **Menu Bar**。
+[![Release](https://img.shields.io/github/v/release/oyasmi/barback?label=Release)](https://github.com/oyasmi/barback/releases/latest)
+[![Platform](https://img.shields.io/badge/Platform-macOS%2014%2B%20(Apple%20Silicon)-lightgrey)](#-安装)
+[![Swift](https://img.shields.io/badge/Swift-6-orange)](Package.swift)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](../LICENSE)
 
-- **单进程**——没有守护进程、没有 IPC、没有要手工编辑的配置文件。Barback 退出，被管进程一并退出。
-- **零第三方依赖**——Swift 6 + AppKit/SwiftUI，产物约 1 MB。
-- **空闲零开销**——进程退出靠 kqueue 事件而非轮询；CPU/内存采样只在面板打开时进行。
+[← 返回总览](../README.md) · **简体中文** · [English](README.en.md)
 
-## 功能
+</div>
 
-**服务**（长期运行，监管语义与 supervisor 同名同义）
+---
 
-- `autostart` 开机自启、`autorestart`（never / unexpected / always）自动重启
-- `startSeconds` 存活门槛、`startRetries` 重试上限、指数退避、重启风暴保护（进入 `FATAL` 停止重试）
-- 停止序列可配：`stopSignal` / `stopWaitSeconds` / `stopAsGroup` / `killAsGroup`，超时自动升级为 `SIGKILL`
-- 崩溃接管：Barback 自身被 `kill -9` 后重启，能认领仍在运行的子进程（校验 PID + 进程启动时间，防 PID 复用误认）
-- 睡眠唤醒后核对进程真实存活状态
+## 为什么选择它？
 
-**一次性命令**（手动或 CRON 定时触发、跑完即止）
+Barback 专为 macOS 菜单栏（Menu Bar）设计，名字既指酒吧里的吧台助理（*barback*），也双关 **Menu Bar**：
 
-- 超时终止、危险命令运行前确认
-- 每次执行留存输出与记录（时间 / 耗时 / 退出码 / 结果），按条数上限自动清理
-- 可选 CRON 定时：在配置的「运行规则」填写五段表达式（分 时 日 月 星期），留空关闭；支持数字、`*`、逗号、范围和 `/步长`，星期 `0` / `7` 为周日。例如 `0 9 * * 1-5` 为工作日 9 点，`*/15 * * * *` 为每 15 分钟
-- 按系统本地时区，仅在 Barback 运行且电脑清醒时执行；休眠、关机或退出期间的触发不补跑，命令仍在运行时跳过当次触发。CRON 执行无需确认，「执行前确认」只影响手动运行；历史中显示「CRON 定时」
-- 日期与星期都受限时任一匹配即触发；夏令时不存在的时间跳过，重复的本地时间只取第一次。调度计算下次时间，共用一个单次定时器，无后台轮询
+- **纯单进程架构**——没有常驻 root 守护进程、没有 IPC 通信开销、没有需要手工维护的 XML/INI 配置文件。退出 Barback，受管进程干净退出。
+- **零第三方依赖**——纯 Swift 6 + AppKit / SwiftUI + 系统 SQLite 打造，安装包仅约 **1 MB**。
+- **空闲零开销**——进程退出通过内核 `kqueue` 事件实时感知而非定时轮询；CPU 与内存采样仅在打开面板时按需触发。
 
-**其余**
+---
 
-- 子进程 stdout/stderr 直接落盘（不经过 Barback 主程序），按大小轮转；内置日志查看器支持跟随末尾与关键字过滤
-- 从 supervisor 迁移：粘贴 `[program:x]` INI 文本，预览字段映射后逐条导入
-- 事件日志与系统通知（服务失败、非预期重启、命令执行完成），通知带去抖窗口
-- 开机自启（`SMAppService` 登录项）
+## 📥 安装
 
-## 状态栏面板
+**系统要求**：macOS 14.0 Sonoma 及以上 · Apple Silicon（Intel 或通用二进制可通过源码构建）。
 
-左键是全 App 使用频率最高的界面，所以日常动作全部落在行上，没有二级菜单：
+### 方式一：下载 DMG 安装（推荐）
 
+1. 前往 [**GitHub Releases**](https://github.com/oyasmi/barback/releases/latest) 下载最新的 `Barback-<版本>-arm64.dmg`。
+2. 双击打开磁盘镜像，将 **Barback.app** 拖入 `/Applications`（应用程序）。
+3. 启动应用：Barback 是纯菜单栏应用（无 Dock 图标、无常驻主窗口），首次启动会引导设置「登录时启动」、通知权限，并带你添加第一个后台程序。
+
+### 方式二：从源码编译安装
+
+需安装 Xcode Command Line Tools（含 Swift 6）：
+
+```bash
+git clone https://github.com/oyasmi/barback.git
+cd barback/macos
+make                             # 构建 dist/Barback.app 与 dist/Barback-<版本>-arm64.dmg
+cp -R dist/Barback.app /Applications/
 ```
+
+> [!TIP]
+> - **Gatekeeper 首次打开提示**：自行编译或未公证的 `.app` 首次打开若被系统拦截，请在访达（Finder）中**右键点击 `Barback.app` → 选择「打开」→ 再点「打开」**。
+> - **构建 Intel / Universal 2 通用包**：执行 `ARCHS="arm64 x86_64" Scripts/build.sh && Scripts/package.sh`。
+> - **签名与公证**（需开发者证书）：`DEVELOPER_ID_APPLICATION="Developer ID Application: ..." make sign`。
+
+---
+
+## 🖥️ 状态栏面板一览
+
+左键点击菜单栏酒杯图标，即打开全应用最高频的操作面板——**常用操作全部直接落在行上，没有繁琐的二级子菜单**：
+
+```text
 ┌─ 左键面板 ─────────────────────────────────────────────────┐
 │ ●2 运行中  ○1 已停止  ◑1 过渡中  ⚠1 失败          ⚙  ⋯   │
 │ 🔍 搜索程序                                （> 8 项时出现）│
@@ -68,110 +85,124 @@ Barback 是一个常驻状态栏的进程管理器：把你长年跑在 Mac 上�
 └────────────────────────────────────────────────────────────┘
 ```
 
-- 主按钮随状态切换：运行中给「停止」、已停止给「启动」、停止中给「强制终止」（带确认）。静息时是中性灰胶囊，指针靠近才显出红 / 绿；只有补救动作（失败后的「启动」、卡住时的「强制终止」）始终着色——颜色留给真正需要注意的行。
-- 失败、重试中、待重启的服务自动提到顶部的「需要处理」；点头部的摘要胶囊可只看某一类（如「⚠ 1 失败」）。
-- 次级按钮（重启 / 日志 / 历史 / 展开）在指针悬停或键盘选中时才显现，静息态只剩状态脊、名称与一行「状态 · 运行时长 · CPU · 内存」。
-- 服务的 CPU 显示当前这次启动以来累计消耗的 CPU 时间（用户态 + 内核态），重启后重新计数；以 `ms` / `s` / `min` / `h` / `d` 显示，打开面板即可读取。
-- 点行展开抽屉，可见命令、工作目录、日志路径、配置摘要，以及「在 Finder 中显示」「复制 PID」「编辑配置」。
-- 状态同时用形状、文字与颜色表达，不单靠颜色；失败行直接给出「查看日志」。
-- 底栏显示最近 24 小时内的最新问题事件（点击打开事件日志）或活动进程数与内存合计，右侧是批量操作。
-- 状态栏图标始终是酒杯，以角标表示状态：红点 = 有失败，强调色点 = 有命令在执行，空心环 = 有应当在跑的服务停着。
-- **右键**（或 Control + 左键，或面板头部的 ⋯）是 Barback 自身的功能菜单：配置窗口、执行历史、事件日志、偏好设置、开机自动启动、粘贴导入、退出（⌘Q）。
+### 交互细节设计
 
-> 界面支持简体中文与英文，默认跟随系统语言；要固定为其中一种，在「偏好设置 → 通用 → 语言」中选择，重新启动 Barback 后生效。
+- **异常自动置顶**：失败、退避重试中、待重启的服务会自动浮到顶部的「需要处理」分组；点击面板顶部的状态胶囊（如 `⚠ 1 失败`）可一键筛选同类项。
+- **克制的视觉重心**：健康运行的行在静息态下保持安静，悬停或键盘选中时才展开次级按钮（重启 `↻` / 日志 `📄` / 展开 `⌄`）；高饱和色彩仅留给真正需要人工介入的异常与补救操作。
+- **一眼掌握菜单栏角标**：酒杯图标通过右上角角标传达全局状态——**红点**代表有程序失败，**强调色圆点**代表有一次性命令正在执行，**空心环**代表应常驻的服务当前已停止。
+- **行内详情抽屉**：点击任意行即可展开查看完整命令、工作目录、日志路径与配置摘要，并可一键「在访达中显示」「复制 PID」或「编辑配置」。
 
-## 安装
+---
 
-要求 **macOS 14+ · Apple Silicon**（`ARCHS="arm64 x86_64" Scripts/build.sh` 可构建 Universal 2）、Xcode 命令行工具（Swift 6）。
+## ✨ 功能详解
 
-```bash
-git clone https://github.com/oyasmi/barback.git && cd barback/macos
-make                             # 构建 dist/Barback.app 与 dist/Barback.dmg
-cp -R dist/Barback.app /Applications/
-```
+### 1. 常驻服务（Services）
 
-自行构建的包未签名，首次打开会被 Gatekeeper 拦下：在 Finder 中右键 →「打开」→「打开」即可。若有 Developer ID：
+监管语义与 `supervisor` 同名同义，学习成本为零：
 
-```bash
-DEVELOPER_ID_APPLICATION="Developer ID Application: ..." make sign   # 签名 + 公证
-```
+- **自启与自动拉起**：支持随应用自动启动（`autostart`）以及三种自动重启策略（`never` / `unexpected` / `always`）。
+- **防风暴熔断**：可配置存活稳定期（`startSeconds`）与最大重试次数（`startRetries`），配合指数退避与风暴保护（超限后进入 `FATAL` 停止盲目重试）。
+- **可控停止序列**：支持配置 `stopSignal`、`stopWaitSeconds`、`stopAsGroup`、`killAsGroup`，超时未退出自动升级为 `SIGKILL` 清理进程组。
+- **自身崩溃接管**：即使 Barback 自身意外退出或被 `kill -9`，重新打开后也能通过「PID + 进程启动时间」双重校验安全认领仍在运行的子进程（杜绝 PID 复用误认），并在 Mac 睡眠唤醒后自动核对真实存活状态。
+- **累计 CPU 与内存监控**：显示当前进程启动以来累计消耗的用户态 + 内核态 CPU 时间（`ms` / `s` / `min` / `h` / `d`）与实时内存。
 
-首次启动会引导注册开机自启与通知权限，并提示添加第一个程序。Barback 是 `LSUIElement` 应用——没有 Dock 图标，没有主窗口，只有状态栏图标。
+### 2. 一次性命令与 CRON 定时（One-shot Commands）
 
-## 使用
+面向数据库备份、代码同步、清理脚本等跑完即止的任务：
 
-| 想做的事 | 路径 |
+- **安全与历史记录**：支持超时自动终止、危险命令手动运行前二次确认；每次运行独立保存输出日志与执行记录（开始时间、耗时、退出码、结果），按上限自动清理旧记录。
+- **轻量级 CRON 定时触发**：
+  - 在配置的「运行规则」中填写标准五段表达式（`分 时 日 月 星期`，留空即关闭），支持数字、`*`、列表 `,`、范围 `-` 与步长 `/`，周日可用 `0` 或 `7`（例如 `0 9 * * 1-5` 表示工作日早 9 点，`*/15 * * * *` 表示每 15 分钟）。
+  - 按系统本地时区运行，**仅在 Barback 运行且 Mac 处于唤醒状态时触发**；休眠、关机或退出期间错过的时刻不会补跑；若上一次执行尚未结束则自动跳过当次触发。
+  - 所有定时任务共享单个精确计算下次唤醒时间的定时器，空闲零轮询。
+
+### 3. 日志、通知与多语言
+
+- **零中转直写日志**：子进程 `stdout` / `stderr` 文件描述符直接落盘并按大小无损轮转（Copy-Truncate），不经过 Barback 主进程中转；内置日志查看器支持实时跟随末尾（Tail）与关键字高亮过滤。
+- **去抖系统通知**：服务进入失败、非预期重启、一次性命令完成时发送 macOS 原生通知（带去抖窗口，避免刷屏），所有决策同步写入事件日志。
+- **中英双语切换**：默认跟随系统语言，也可在「偏好设置 → 通用 → 语言」中固定为简体中文或 English（重启应用生效）。
+
+---
+
+## ⌨️ 日常操作速查
+
+| 想做的事 | 操作路径 / 快捷键 |
 | --- | --- |
-| 启停 / 重启某个服务 | 左键图标 → 行上的主按钮 |
-| 看某个程序的日志 | 左键图标 → 行上的 📄（或选中后 ⌘L） |
-| 看运行时长 / CPU / 内存 | 左键图标，指标就在行上（每次打开时采样，不常驻轮询）；PID 在展开的抽屉里 |
-| 看命令、工作目录、日志路径 | 左键图标 → 点行展开抽屉 |
-| 键盘操作面板 | ↑↓ 选择 · ↩ 展开详情 · ⌘↩ 执行该行主动作 · ⌘L 日志 · ⌘R 重启 · Esc 逐层清搜索 / 清筛选 / 关闭；程序超过 8 项时搜索框自动聚焦 |
-| 增删改程序 | 面板头部 ⚙ 或右键图标 →「打开配置窗口」（⌘,） |
-| 从 supervisor 迁移 | 右键图标 →「从 supervisor 粘贴导入」 |
+| **启停某个服务 / 运行命令** | 左键状态栏图标 → 点击该行右侧主按钮（或键盘选中后按 `⌘↩`） |
+| **查看实时日志** | 左键面板 → 点击行上的 `📄`（或选中该行按 `⌘L`） |
+| **重启服务** | 左键面板 → 悬停点击 `↻`（或选中该行按 `⌘R`） |
+| **展开查看 PID / 目录 / 命令** | 左键面板 → 直接点击该行（或选中按 `↩`） |
+| **纯键盘操作面板** | `↑` `↓` 移动选择 · `↩` 展开详情 · `⌘↩` 执行主动作 · `Esc` 逐层清空搜索 / 筛选 / 关闭面板（超过 8 项时搜索框自动聚焦） |
+| **新增 / 编辑 / 删除程序** | 面板右上角 `⚙`，或右键状态栏图标 →「打开配置窗口」（`⌘,`） |
+| **查看全局历史 / 事件 / 偏好设置** | **右键**状态栏图标（或按住 `Control` 左键，或点面板右上角 `⋯`） |
+| **退出 Barback（并停止所有受管进程）** | 右键菜单 →「退出」（`⌘Q`） |
 
-### 从 supervisor 迁移
+---
 
-粘贴一段或多段 `[program:name]` INI 文本，Barback 解析后展示映射预览（可导入字段 / 无法映射字段及原因），勾选后导入。同名字段同义：
+## 🔄 从 `supervisor` 迁移
 
-| supervisor | Barback | 说明 |
+如果你此前在 Mac 上用 `supervisord` 管理本地服务，右键状态栏图标选择 **「从 supervisor 粘贴导入」**，粘贴一段或多段 `[program:name]` INI 配置即可预览映射结果并勾选导入：
+
+| `supervisor` 字段 | Barback 对应项 | 迁移行为说明 |
 | --- | --- | --- |
-| `command` | `command` | 含 `sh -c` 前缀时自动转为 `use_shell` |
-| `autostart` | `autostart` | **导入时一律强制 false**，避免与仍在跑的 supervisord 抢端口 |
-| `autorestart` | `autorestart` | `true→always` / `false→never` / `unexpected→unexpected` |
-| `exitcodes` `startsecs` `startretries` | 同名 | — |
-| `stopsignal` `stopwaitsecs` `stopasgroup` `killasgroup` | 同名 | — |
-| `stdout_logfile` `stderr_logfile` `redirect_stderr` | `log_path` `log_stderr_path` `log_merge_stderr` | `AUTO`/`NONE` 转默认路径/丢弃 |
-| `user` `numprocs` `process_name` `umask` … | — | 列入"无法映射"并说明原因 |
+| `command` | `command` | 含 `sh -c` 前缀时自动识别并开启 `use_shell` |
+| `autostart` | `autostart` | **导入时一律强制设为 `false`**，防止与仍在运行的 `supervisord` 争抢端口 |
+| `autorestart` | `autorestart` | `true → always` · `false → never` · `unexpected → unexpected` |
+| `exitcodes` / `startsecs` / `startretries` | 同名字段 | 语义完全一致 |
+| `stopsignal` / `stopwaitsecs` / `stopasgroup` / `killasgroup` | 同名字段 | 语义完全一致 |
+| `stdout_logfile` / `stderr_logfile` / `redirect_stderr` | 日志路径与合并选项 | `AUTO` 转为默认日志目录，`NONE` 转为丢弃输出 |
+| `user` / `numprocs` / `process_name` / `umask` 等 | — | 在预览界面明确列为「无法映射」并给出原因说明 |
 
-导入是非破坏性的：不读写任何 supervisor 文件。导入完成后先 `supervisorctl stop all` 并停用 supervisord，再在 Barback 中启动。
+> 导入过程完全只读、非破坏性，不会修改任何原有的 `supervisor` 文件。确认导入后，请先执行 `supervisorctl stop all` 停用旧守护进程，再在 Barback 中启动服务。
 
-## 数据与文件
+---
 
-| 位置 | 内容 |
+## 🗂️ 数据与日志路径
+
+所有配置与运行数据均存放在当前用户的标准 macOS 目录中（配置请仅通过 GUI 修改）：
+
+| 路径 | 说明 |
 | --- | --- |
-| `~/Library/Application Support/Barback/barback.db` | 配置、运行记录、事件（SQLite，仅通过 GUI 修改） |
-| `~/Library/Application Support/Barback/backups/` | 配置自动备份 |
-| `~/Library/Logs/Barback/programs/` | 服务日志（按大小轮转） |
-| `~/Library/Logs/Barback/runs/` | 一次性命令每次执行的输出 |
-| `~/Library/Logs/Barback/barback.log` | Barback 自身日志 |
+| `~/Library/Application Support/Barback/barback.db` | 程序配置、运行历史与系统事件（SQLite WAL） |
+| `~/Library/Application Support/Barback/backups/` | 配置变更自动生成的 JSON 备份快照 |
+| `~/Library/Logs/Barback/programs/` | 常驻服务的输出日志（按大小自动轮转） |
+| `~/Library/Logs/Barback/runs/` | 一次性命令每次执行的独立输出记录 |
+| `~/Library/Logs/Barback/barback.log` | Barback 自身运行日志 |
 
-## 从源码构建
+---
+
+## 🛠️ 开发者构建与架构说明
 
 ```bash
-make                             # 默认目标：构建 dist/Barback.app 和 dist/Barback.dmg
-make build                       # 调试构建（产物在 .build/debug/BarbackApp）
-make test                        # 全部测试（纯函数单测 + 真实进程集成测试）
-make run                         # 直接运行调试构建（无 .app 包，系统通知不可用）
-make clean                       # 删除 .build 与 dist
+make                # 默认目标：构建 Release 版 dist/Barback.app 与 dist/*.dmg
+make build          # 调试编译（产物位于 .build/debug/BarbackApp）
+make test           # 运行完整测试套件（纯函数状态机单测 + 真实子进程集成测试）
+make check-strings  # 校验中英文 Localizable.strings 词条与占位符完整性
+make run            # 直接运行调试可执行文件（无 .app 包，系统通知与多语言资源不生效）
+make clean          # 清理 .build 与 dist 目录
 ```
 
-打包产物统一放在 `dist/`（已 `.gitignore`）；`.build/` 只是 SwiftPM 的构建缓存。
+### 模块分层
 
-### 代码结构
-
-```
-Sources/BarbackCore    监管内核，无 UI 依赖：状态机、编排（Supervisor）、进程管理、SQLite 存储、日志轮转、supervisor 导入
-Sources/BarbackApp     界面层：状态栏左键面板与右键菜单、配置窗口、日志查看器、执行历史、事件日志、偏好设置
-Sources/CSQLite        系统 libsqlite3 的 modulemap shim
-Fixtures/testchild     行为可控的测试子进程，供进程管理集成测试使用
-Tests/                 CoreTests 纯函数单测 · ProcessTests 真实进程 · IntegrationTests 驱动真实 Supervisor 的端到端场景（启停、删除中途、崩溃接管）
+```text
+Sources/BarbackCore    核心监管层（零 UI 依赖）：纯函数状态机、Supervisor 串行编排、posix_spawn 进程组、kqueue 监听、SQLite 存储、日志轮转、INI 导入
+Sources/BarbackApp     界面层（AppKit + SwiftUI）：状态栏面板、右键菜单、配置编辑器、日志查看器、历史与事件窗口、偏好设置
+Sources/CSQLite        系统 libsqlite3 的 C Module 映射
+Fixtures/testchild     参数可控的测试子进程（模拟崩溃、忽略信号、高输出、衍生子进程等）
+Tests/                 CoreTests（纯逻辑单测）· ProcessTests（真实进程）· IntegrationTests（含崩溃恢复的端到端测试）
 ```
 
-核心层运行在单一串行队列上、不 import AppKit/SwiftUI，状态变更后向主线程发布不可变快照——因此状态机与编排层都可以脱离 UI 做穷举测试。
+`BarbackCore` 完全运行在单一串行队列上，不引入任何 UI 框架，每次状态变更后向主线程发布不可变快照——使复杂的重启、退避和崩溃接管逻辑都可以脱离界面进行确定性测试。
 
-## 已知限制
+---
 
-- 未打包为 `.app` 时运行（如 `make run`）会跳过系统通知：`UNUserNotificationCenter` 需要真实的 bundle identity；此时也没有本地化资源，界面总是中文。
-- 不支持 root / 系统级服务、远程管理、定时任务（那是 launchd 的地盘）、需要 TTY 输入的交互式进程。
-- 不提供命令行客户端：单进程架构下需要额外 IPC。
-- 更多未决问题见[设计文档](docs/design.md) §9。
+## ⚠️ 已知限制
 
-## 文档
+- **调试直跑限制**：使用 `make run` 直接运行裸二进制时没有 `.app` Bundle 身份，macOS 系统通知与登录项功能会自动跳过，且界面固定显示中文；日常使用请通过 `make` 构建 `.app` 应用包。
+- **设计边界**：不支持 `root` / 系统级守护进程、不支持远程控制或命令行客户端（CLI）、不支持需要交互式 TTY 输入的程序；内置 CRON 仅面向应用运行且电脑唤醒期间的轻量调度，需要唤醒机器或无人登录执行的系统任务请使用 macOS 原生 `launchd`。
 
-- [需求文档](docs/requirements.md)——定位、范围、用户路径、逐条需求
-- [设计文档](docs/design.md)——架构、状态机、数据模型、GUI、打包与测试策略
+## 📚 延伸阅读与许可证
 
-## 许可证
-
-[Apache License 2.0](../LICENSE) © 2026 oyasmi
+- [需求说明文档](docs/requirements.md) — 产品定位、功能范围与用户路径
+- [架构设计文档](docs/design.md) — 状态机推导、数据模型、GUI 细节与测试策略
+- 许可证：[Apache License 2.0](../LICENSE) © 2026 oyasmi
