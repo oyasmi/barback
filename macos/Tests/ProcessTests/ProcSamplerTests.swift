@@ -8,6 +8,7 @@ struct ProcSamplerTests {
     @Test func cumulativeCPUIncludesWorkBeforeFirstSampleAndSurvivesClearingHistory() async throws {
         let devNull = open("/dev/null", O_WRONLY)
         defer { close(devNull) }
+        let spawnWall = ProcessInfo.processInfo.systemUptime
         let spawned = try ProcessHost.spawn(command: "/bin/sh -c 'while :; do :; done'", useShell: false, directory: nil, environment: [:], outFD: devNull, errFD: devNull)
         defer {
             ProcessHost.sendKill(pid: spawned.pid, pgid: spawned.pgid, asGroup: true)
@@ -22,10 +23,13 @@ struct ProcSamplerTests {
         try #require(kill(spawned.pid, SIGSTOP) == 0)
         var stoppedStatus: Int32 = 0
         try #require(waitpid(spawned.pid, &stoppedStatus, WUNTRACED) == spawned.pid)
+        let elapsedWall = ProcessInfo.processInfo.systemUptime - spawnWall
         let first = try #require(ProcSampler.sample(pid: spawned.pid))
         #expect(first.cpuPercent == nil)
         #expect(first.totalCPUSeconds > 0.3)
-        #expect(first.totalCPUSeconds < 1.6)
+        // Single-threaded child cannot exceed actual elapsed wall time (Task.sleep wakeup
+        // may be delayed under parallel test load on contended CI runners).
+        #expect(first.totalCPUSeconds < elapsedWall + 0.5)
 
         try await Task.sleep(nanoseconds: 200_000_000)
         ProcSampler.clearHistory(pid: spawned.pid) // Closing and reopening the panel.
