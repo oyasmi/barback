@@ -182,6 +182,8 @@ make run            # 直接运行调试可执行文件（无 .app 包，系统�
 make clean          # 清理 .build 与 dist 目录
 ```
 
+> **自动发布**：推送与 `Resources/Info.plist` 中 `CFBundleShortVersionString` 一致的 `v*` 标签（如 `git tag v0.3.5 && git push origin v0.3.5`），或在 GitHub Actions 手动触发 [`.github/workflows/release.yml`](../.github/workflows/release.yml)，会在 Apple Silicon macOS runner 上自动执行多语言校验、完整测试、打包（`.dmg` + `.zip` + `SHA256SUMS.txt`）并创建/更新 GitHub Release。
+
 ### 模块分层
 
 ```text

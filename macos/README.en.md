@@ -182,6 +182,8 @@ make run            # Run debug binary directly (no .app bundle: notifications &
 make clean          # Remove .build and dist
 ```
 
+> **Automated Releases**: Pushing a `v*` tag that matches `CFBundleShortVersionString` in `Resources/Info.plist` (e.g. `git tag v0.3.5 && git push origin v0.3.5`), or manually dispatching [`.github/workflows/release.yml`](../.github/workflows/release.yml), runs localization checks, tests, packages `.dmg` + `.zip` + `SHA256SUMS.txt` on an Apple Silicon macOS runner, and creates/updates the GitHub Release.
+
 ### Source Layout
 
 ```text
