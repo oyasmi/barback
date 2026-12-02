@@ -53,4 +53,20 @@ public class AppLogTests
         try { new AppLog(Path.Combine(file, "nested")).Error("test", "cannot be written", new IOException("x")); } // a path below a file can never be created
         finally { File.Delete(file); }
     }
+    [Fact]
+    public void SingleFileModeDeletesThePreviousLogInsteadOfRotating()
+    {
+        var dir = Temp();
+        try
+        {
+            var log = new AppLog(dir, maxBytes: 80, files: 1);
+            log.Info("test", "first-line " + new string('a', 40));
+            log.Info("test", "second-line " + new string('b', 40));
+            Assert.Equal("barback.log", Path.GetFileName(Assert.Single(Directory.GetFiles(dir)))!);
+            var text = File.ReadAllText(Path.Combine(dir, "barback.log"));
+            Assert.Contains("second-line", text);
+            Assert.DoesNotContain("first-line", text);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
 }

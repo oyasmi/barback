@@ -215,4 +215,37 @@ public class ReducerTests
             Assert.NotEqual(state, Reducer.Apply(state, new(Signal.Tick), config, Now).State);
         }
     }
+    [Fact]
+    public void DisabledProgramDoesNotStartAndBackoffIgnoresStart()
+    {
+        var disabled = Config() with { Enabled = false };
+        Assert.Equal(Phase.Stopped, Reducer.Apply(new(), new(Signal.Start), disabled, Now).State.Phase);
+        var backoff = new RuntimeState { Phase = Phase.Backoff, Deadline = 200 };
+        Assert.Equal(backoff, Reducer.Apply(backoff, new(Signal.Start), Config(), Now).State);
+    }
+    [Fact]
+    public void HostFailedOneShotStaysFailedEvenWhenTheExitCodeIsExpected()
+    {
+        var ended = Reducer.Apply(Running(), new(Signal.Cleaned, ExitCode: 0, Reason: EndReason.HostFailed), Config(ProgramKind.Oneshot), Now);
+        Assert.Equal(Phase.Failed, ended.State.Phase);
+        Assert.Equal(Phase.Failed, Reducer.Apply(Running(), new(Signal.SpawnFailed, Error: "missing"), Config(ProgramKind.Oneshot), Now).State.Phase);
+    }
+    [Fact]
+    public void TickClearsBackoffOnlyAfterSixtyActiveSeconds()
+    {
+        var early = Reducer.Apply(Running() with { BackoffExponent = 4, StartedActive = Now.Active - 59 }, new(Signal.Tick), Config(), Now);
+        Assert.Equal(4, early.State.BackoffExponent);
+        var due = Reducer.Apply(Running() with { BackoffExponent = 4, StartedActive = Now.Active - 60 }, new(Signal.Tick), Config(), Now);
+        Assert.Equal(0, due.State.BackoffExponent);
+        Assert.Equal(Phase.Running, due.State.Phase);
+    }
+    [Fact]
+    public void ForceDuringNaturalCleanupCancelsTheAutomaticRestart()
+    {
+        var cleaning = Reducer.Apply(Running(), new(Signal.CleanupStarted), Config(policy: RestartPolicy.Always), Now).State;
+        var forced = Reducer.Apply(cleaning, new(Signal.Force), Config(policy: RestartPolicy.Always), Now);
+        Assert.Contains(Effect.Terminate, forced.Effects);
+        Assert.True(forced.State.CancelAutomaticRestart);
+        Assert.True(forced.State.Cleaning);
+    }
 }

@@ -67,4 +67,33 @@ public class ProgramActionTests
         Assert.Equal("RunInProgress", ProgramActionPolicy.Outcome(run));
         Assert.Equal("RunSuccess", ProgramActionPolicy.Outcome(run with { Ended = DateTimeOffset.UtcNow }));
     }
+    [Theory]
+    [InlineData(Phase.Failed, "RunFailed")]
+    [InlineData(Phase.Fatal, "RunFailed")]
+    [InlineData(Phase.Timeout, "RunTimeout")]
+    [InlineData(Phase.Interrupted, "RunInterrupted")]
+    [InlineData(Phase.Cancelled, "RunCancelled")]
+    [InlineData(Phase.Stopped, "RunCancelled")]
+    [InlineData(Phase.Exited, "RunExited")]
+    [InlineData(Phase.Running, "RunUnknown")]
+    public void OutcomeNamesFollowTheRecordedPhase(Phase phase, string label)
+    {
+        var run = new RunRecord(Guid.NewGuid(), Guid.NewGuid(), 1, 1, DateTimeOffset.UtcNow, DateTimeOffset.UtcNow, Outcome: phase);
+        Assert.Equal(label, ProgramActionPolicy.Outcome(run));
+    }
+    [Theory]
+    [InlineData(Phase.Fatal, false, true)]
+    [InlineData(Phase.Failed, false, true)]
+    [InlineData(Phase.Timeout, false, true)]
+    [InlineData(Phase.Interrupted, false, true)]
+    [InlineData(Phase.Succeeded, false, false)]
+    [InlineData(Phase.Running, false, false)]
+    [InlineData(Phase.Running, true, true)]
+    [InlineData(Phase.Stopped, true, true)]
+    public void NeedsAttentionCoversFailuresAndUnconfirmedCleanup(Phase phase, bool cleanupFailed, bool attention)
+    {
+        var item = Item(phase: phase, active: phase == Phase.Running);
+        item = item with { Runtime = item.Runtime with { CleanupFailed = cleanupFailed } };
+        Assert.Equal(attention, ProgramActionPolicy.NeedsAttention(item));
+    }
 }

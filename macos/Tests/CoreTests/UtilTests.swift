@@ -127,4 +127,139 @@ struct ProgramValidatorTests {
         #expect(errors.contains(.invalidNumber("stormWindowSec")))
         #expect(errors.contains(.invalidNumber("stormMaxRestarts")))
     }
+
+    private func errors(_ mutate: (inout Program) -> Void) -> [ProgramValidationError] {
+        var program = Program(name: "ok", kind: .service, command: "/bin/true")
+        mutate(&program)
+        return ProgramValidator.validate(program, existingNames: [])
+    }
+
+    @Test func rejectsOutOfRangeNumbers() {
+        #expect(errors { $0.startSeconds = -1 }.contains(.invalidNumber("startSeconds")))
+        #expect(errors { $0.startRetries = -1 }.contains(.invalidNumber("startRetries")))
+        #expect(errors { $0.backoffBase = 0 }.contains(.invalidNumber("backoffBase")))
+        #expect(errors { $0.backoffBase = 2; $0.backoffMax = 1 }.contains(.invalidNumber("backoffMax")))
+        #expect(errors { $0.stopWaitSeconds = -1 }.contains(.invalidNumber("stopWaitSeconds")))
+        #expect(errors { $0.timeoutSeconds = -1 }.contains(.invalidNumber("timeoutSeconds")))
+        #expect(errors { $0.historyLimit = 0 }.contains(.invalidNumber("historyLimit")))
+        #expect(errors { $0.logMaxBytes = -1 }.contains(.invalidNumber("logMaxBytes")))
+        #expect(errors { $0.logBackups = -1 }.contains(.invalidNumber("logBackups")))
+    }
+
+    @Test func rejectsARelativeLogPathAndAParentThatIsAFile() throws {
+        #expect(errors { $0.logPath = "relative.log" }.contains { if case .invalidLogPath = $0 { return true }; return false })
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let parent = dir.appendingPathComponent("not-a-directory")
+        try Data("x".utf8).write(to: parent)
+        let logPath = parent.appendingPathComponent("out.log").path
+        #expect(errors { $0.logPath = logPath }.contains { if case .invalidLogPath = $0 { return true }; return false })
+        #expect(errors { $0.logMergeStderr = true; $0.logStderrPath = NSTemporaryDirectory() }.allSatisfy { if case .invalidLogPath = $0 { return false }; return true })
+        #expect(errors { $0.logMergeStderr = false; $0.logStderrPath = NSTemporaryDirectory() }.contains { if case .invalidLogPath = $0 { return true }; return false })
+    }
+
+    @Test func shellCommandsSkipTheExecutableCheck() {
+        let missing = errors { $0.command = "no-such-barback-binary"; $0.useShell = true }
+        #expect(!missing.contains { if case .executableNotFound = $0 { return true }; return false })
+        let direct = errors { $0.command = "no-such-barback-binary" }
+        #expect(direct.contains { if case .executableNotFound = $0 { return true }; return false })
+    }
+
+    @Test func executableLookupUsesTheSuppliedPath() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tool = dir.appendingPathComponent("mytool")
+        FileManager.default.createFile(atPath: tool.path, contents: Data())
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: tool.path)
+        let found = ProgramValidator.validate(Program(name: "ok", kind: .service, command: "mytool"), existingNames: [], pathEnv: dir.path)
+        #expect(!found.contains { if case .executableNotFound = $0 { return true }; return false })
+        let missed = ProgramValidator.validate(Program(name: "ok", kind: .service, command: "mytool"), existingNames: [], pathEnv: "/no/such/barback/path")
+        #expect(missed.contains { if case .executableNotFound = $0 { return true }; return false })
+    }
+}
+
+struct ShellLexerEdgeTests {
+    @Test func emptyInputAndWhitespaceProduceNoTokens() throws {
+        #expect(try ShellLexer.tokenize("") == [])
+        #expect(try ShellLexer.tokenize(" \t\n") == [])
+    }
+
+    @Test func trailingBackslashAndUnterminatedDoubleQuoteThrow() {
+        #expect(throws: ShellLexerError.trailingBackslash) { try ShellLexer.tokenize(#"foo\"#) }
+        #expect(throws: ShellLexerError.unterminatedQuote) { try ShellLexer.tokenize("\"abc") }
+    }
+
+    @Test func quotesEscapesAndAdjacentWords() throws {
+        #expect(try ShellLexer.tokenize(#""a\"b\\c\$d\`e""#) == ["a\"b\\c$d`e"])
+        #expect(try ShellLexer.tokenize(#""a\nb""#) == ["a\\nb"])
+        #expect(try ShellLexer.tokenize("'a b\\$\"'") == ["a b\\$\""])
+        #expect(try ShellLexer.tokenize("''") == [""])
+        #expect(try ShellLexer.tokenize("a''b") == ["ab"])
+        #expect(try ShellLexer.tokenize("'a b'c") == ["a bc"])
+        #expect(try ShellLexer.tokenize("a\nb") == ["a", "b"])
+    }
+}
+
+struct SupervisorImporterEdgeTests {
+    @Test func commentsContinuationsAndNonProgramSections() {
+        let ini = """
+        ; comment
+        # comment
+        [group:ignored]
+        programs=job
+        [program:job]
+        command=/bin/echo
+          hello
+        autostart=true
+        """
+        let preview = SupervisorImporter.parse(ini)
+        #expect(preview.count == 1)
+        #expect(preview[0].program.command == "/bin/echo\nhello")
+        #expect(preview[0].program.autostart == false)
+        #expect(preview[0].program.startSeconds == 1)
+        #expect(preview[0].program.stopAsGroup == true)
+    }
+
+    @Test func logTargetsByteSizesAndExplicitStopFlagsKeepSupervisorMeaning() {
+        let ini = """
+        [program:logs]
+        command=/bin/sh -c "echo hi"
+        autorestart=FALSE
+        stdout_logfile=NONE
+        stderr_logfile=/var/log/err.log
+        redirect_stderr=true
+        stdout_logfile_maxbytes=5MB
+        stopasgroup=false
+        killasgroup=false
+        environment=FOO="bar baz",BAZ=qux
+        [program:auto]
+        command=/bin/true
+        stdout_logfile=auto
+        stderr_logfile=NONE
+        stdout_logfile_maxbytes=9223372036854775807GB
+        """
+        let logs = SupervisorImporter.parse(ini)[0].program
+        #expect(logs.useShell == true)
+        #expect(logs.command == "echo hi")
+        #expect(logs.autorestart == .never)
+        #expect(logs.logPath == "/dev/null")
+        #expect(logs.logMergeStderr == true)
+        #expect(logs.logStderrPath == nil)
+        #expect(logs.logMaxBytes == 5 * 1024 * 1024)
+        #expect(logs.stopAsGroup == false)
+        #expect(logs.killAsGroup == false)
+        #expect(logs.environment["FOO"]?.value == "bar baz")
+        #expect(logs.environment["BAZ"]?.value == "qux")
+        let auto = SupervisorImporter.parse(ini)[1].program
+        #expect(auto.logPath == nil)
+        #expect(auto.logStderrPath == "/dev/null")
+        #expect(auto.logMaxBytes == 10_485_760)
+    }
+
+    @Test func namesAreSanitizedToTheProgramPattern() {
+        #expect(SupervisorImporter.parse("[program:My App!]\ncommand=/bin/true")[0].program.name == "MyApp")
+        #expect(SupervisorImporter.parse("[program:服务]\ncommand=/bin/true")[0].program.name == "imported")
+        let long = String(repeating: "a", count: 70)
+        #expect(SupervisorImporter.parse("[program:\(long)]\ncommand=/bin/true")[0].program.name.count == 64)
+    }
 }
