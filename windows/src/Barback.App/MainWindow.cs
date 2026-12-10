@@ -24,9 +24,12 @@ public partial class MainWindow : Window
     private readonly WindowsClock clock = new();
     private readonly ObservableCollection<ProgramRow> rows = [];
     private readonly ICollectionView programView;
-    private readonly DispatcherTimer sampler = new() { Interval = TimeSpan.FromSeconds(1) };
+    private readonly DispatcherTimer sampler = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly Dictionary<Guid, (TimeSpan Cpu, DateTime At)> lastMetrics = [];
     private readonly Dictionary<Guid, LogWindow> logWindows = [];
+    private readonly TextBlock noOutputPlaceholder;
+    private TextBlock? startupStatusText;
+    private TextBlock? notificationErrorText;
     /// <summary>Runs behind the Activity table, and the newest runs of the program shown in the detail pane.</summary>
     private RunRecord[] activityRuns = [], programRuns = [];
     private EventRecord[] loadedEvents = [];
@@ -40,27 +43,32 @@ public partial class MainWindow : Window
     private bool displayedHistorical;
     private string? dismissedStorageError;
     private bool storageBannerShown;
+    private bool? lastStorageFailing;
+    private string? lastQuotaText;
+    private (Guid Id, long ConfigVersion, long RunConfigVersion, bool Pending)? pendingCache;
     private LogView? logView;
     private Guid? displayedRun;
     private EditorView? editor;
     private string page = "programs", scope = "all", groupSignature = "";
-    private bool ready, refreshing, hiddenHint, narrowDetail, recordsDirty = true, loadingRecords, historyFromActivity, closed, closing;
+    private bool ready, refreshing, hiddenHint, narrowDetail, recordsDirty = true, loadingRecords, historyFromActivity, closed, closing, snapshotDirtyWhileHidden;
     private int refreshQueued;
     /// <summary>Share of the workbench width given to the details pane (the output lives there). Persisted when the divider moves.</summary>
     private double detailShare = DefaultDetailShare;
     private const double DefaultDetailShare = 0.55, MinDetailShare = 0.25, MaxDetailShare = 0.8;
     /// <summary>Layout mode the column widths were last set for; widths are only rewritten on a mode change so a drag is never undone by a refresh.</summary>
     private bool? layoutNarrow;
+    private bool IsActivelyShown => IsVisible && WindowState != WindowState.Minimized && !closed;
 
     public MainWindow(Supervisor supervisor, SqliteStore store, ShellIntegration shell, WindowsProcessHost host)
     {
         this.supervisor = supervisor; this.store = store; this.shell = shell; this.host = host;
         programView = CollectionViewSource.GetDefaultView(rows);
         programView.Filter = Matches;
-        programView.SortDescriptions.Add(new(nameof(ProgramRow.Group), ListSortDirection.Ascending));
+        programView.SortDescriptions.Add(new(nameof(ProgramRow.GroupSortKey), ListSortDirection.Ascending));
         programView.SortDescriptions.Add(new(nameof(ProgramRow.Name), ListSortDirection.Ascending));
         programView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ProgramRow.Group)));
         InitializeComponent();
+        noOutputPlaceholder = new TextBlock { Text = Text.Get("NoOutput"), Style = (Style)FindResource("Caption"), Margin = new(0, 16, 0, 0) };
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         MinWidth = Math.Min(800, SystemParameters.WorkArea.Width); MinHeight = Math.Min(560, SystemParameters.WorkArea.Height);
         Width = Math.Min(Width, SystemParameters.WorkArea.Width); Height = Math.Min(Height, SystemParameters.WorkArea.Height);
@@ -77,14 +85,39 @@ public partial class MainWindow : Window
         ProgramList.ContextMenuOpening += (_, e) => { e.Handled = true; if (selected is not null) ShowProgramMenu(selected.Id, ProgramList); };
         supervisor.Changed += OnSupervisorChanged;
         WorkbenchTheme.Changed += OnThemeChanged;
-        sampler.Tick += async (_, _) => { if (closed) return; RefreshTimedDetails(); Sample(); UpdateStatusBar(); if (recordsDirty) await GuardAsync(RefreshRecordsAsync); };
+        sampler.Tick += async (_, _) => { if (!IsActivelyShown) { sampler.Stop(); return; } RefreshTimedDetails(); Sample(); UpdateStatusBar(); if (recordsDirty) await GuardAsync(RefreshRecordsAsync); };
         var version = typeof(App).Assembly.GetName().Version; AppVersion.Text = version is null ? "Barback" : $"Barback {version.Major}.{version.Minor}.{version.Build}";
-        IsVisibleChanged += (_, _) => { if (IsVisible) { sampler.Start(); OnSupervisorChanged(); } else { sampler.Stop(); lastMetrics.Clear(); } };
+        IsVisibleChanged += (_, _) => OnWindowVisibilityChanged();
+        StateChanged += (_, _) => OnWindowVisibilityChanged();
         SizeChanged += (_, _) => ApplyAdaptiveLayout();
         PreviewKeyDown += OnKey; Closing += OnClosing;
-        Closed += (_, _) => { closed = true; sampler.Stop(); supervisor.Changed -= OnSupervisorChanged; WorkbenchTheme.Changed -= OnThemeChanged; logView?.Dispose(); };
-        Loaded += async (_, _) => { await GuardAsync(() => WindowPlacement.RestoreAsync(this, store)); await GuardAsync(RestoreDetailShareAsync); await GuardAsync(RefreshRecordsAsync); };
+        Closed += (_, _) => { closed = true; sampler.Stop(); supervisor.Changed -= OnSupervisorChanged; WorkbenchTheme.Changed -= OnThemeChanged; logView?.Dispose(); editor?.Dispose(); };
+        SourceInitialized += async (_, _) => await GuardAsync(() => WindowPlacement.RestoreAsync(this, store));
+        Loaded += async (_, _) => { await GuardAsync(RestoreDetailShareAsync); await GuardAsync(RefreshRecordsAsync); };
         ready = true; RefreshPrograms(); Navigate("programs");
+    }
+    private void OnWindowVisibilityChanged()
+    {
+        bool active = IsActivelyShown;
+        logView?.SetHostMinimized(!active);
+        if (active)
+        {
+            Native.SetEfficiencyMode(false);
+            sampler.Start();
+            if (snapshotDirtyWhileHidden || rows.Count == 0 || recordsDirty) { snapshotDirtyWhileHidden = false; OnSupervisorChanged(); }
+            return;
+        }
+        sampler.Stop();
+        lastMetrics.Clear();
+        if (!IsVisible && !closed)
+        {
+            // Release viewer buffers and cached record lists while hidden in the tray to minimize 24/7 idle working set.
+            ClearLog();
+            activityRuns = []; programRuns = []; loadedEvents = [];
+            activityRunsVersion = programRunsVersion = eventsVersion = -1; programRunsFor = null;
+            recordsDirty = true;
+            Native.SetEfficiencyMode(true);
+        }
     }
 
     private sealed record FilterChoice(string Key, string Label);
@@ -150,8 +183,20 @@ public partial class MainWindow : Window
 
     private void OnSupervisorChanged()
     {
-        if (closed || Interlocked.Exchange(ref refreshQueued, 1) != 0) return;
-        Dispatcher.BeginInvoke(() => { Interlocked.Exchange(ref refreshQueued, 0); if (closed) return; recordsDirty = true; RefreshPrograms(); }, DispatcherPriority.Background);
+        if (closed) return;
+        if (Interlocked.Exchange(ref refreshQueued, 1) != 0) return;
+        Dispatcher.BeginInvoke(async () =>
+        {
+            Interlocked.Exchange(ref refreshQueued, 0);
+            if (closed) return;
+            recordsDirty = true;
+            if (!IsActivelyShown) { snapshotDirtyWhileHidden = true; return; }
+            var previousRun = selected?.Snapshot.Runtime.RunId;
+            RefreshPrograms();
+            // Load the newly created RunRecord right away when the selected program launches instead of waiting for the 2 s sampler.
+            if (selected?.Snapshot.Runtime.RunId is Guid currentRun && currentRun != previousRun)
+                await GuardAsync(RefreshRecordsAsync);
+        }, DispatcherPriority.Background);
     }
     private void OnThemeChanged() { foreach (var row in rows) row.RefreshTheme(); RefreshNavigation(); }
     private bool Matches(object item)
@@ -196,18 +241,18 @@ public partial class MainWindow : Window
     }
     private void RefreshTimedDetails()
     {
+        if (page != "programs" || editor is not null) return;
         var now = clock.Now;
-        foreach (var row in rows.Where(r => r.Snapshot.Runtime.Active || r.Snapshot.Runtime.Phase == Phase.Backoff)) row.Update(row.Snapshot, now);
-        UpdateDetails();
+        foreach (var row in rows.Where(r => r.Snapshot.Runtime.Active || r.Snapshot.Runtime.Phase == Phase.Backoff)) row.UpdateClock(now);
     }
     private void UpdateSummary()
     {
+        var attention = rows.Count(r => r.Attention);
+        AttentionCount.Text = attention == 0 ? "" : attention.ToString(CultureInfo.CurrentUICulture);
         if (page != "programs" || editor is not null) return;
         var running = rows.Count(r => r.Snapshot.Runtime.Phase == Phase.Running);
         var retry = rows.Count(r => r.Snapshot.Runtime.Phase == Phase.Backoff);
-        var attention = rows.Count(r => r.Attention);
         Summary.Text = Text.Format("ProgramSummary", running, retry, attention, rows.Count);
-        AttentionCount.Text = attention == 0 ? "" : attention.ToString(CultureInfo.CurrentUICulture);
         BatchButton.Visibility = rows.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
     }
     private void UpdateGroups()
@@ -263,7 +308,17 @@ public partial class MainWindow : Window
         PageTitle.Text = Text.Get(target == "activity" ? "Activity" : target == "settings" ? "Settings" : scope == "attention" ? "Attention" : "Programs");
         if (scope.StartsWith("group:", StringComparison.Ordinal) && target == "programs") PageTitle.Text = scope[6..];
         Summary.Text = Text.Get(target == "activity" ? "ActivityHint" : target == "settings" ? "SettingsHint" : "");
+        if (target == "settings") RefreshSettingsDynamicStatus();
         UpdateSummary(); RefreshNavigation(); ApplyAdaptiveLayout();
+    }
+    private void RefreshSettingsDynamicStatus()
+    {
+        if (notificationErrorText is not null)
+        {
+            notificationErrorText.Text = shell.NotificationError is string err ? Text.Format("NotificationStatusError", err) : "";
+            notificationErrorText.Visibility = shell.NotificationError is null ? Visibility.Collapsed : Visibility.Visible;
+        }
+        if (startupStatusText is not null) _ = GuardAsync(async () => startupStatusText.Text = await StartupTextAsync());
     }
     private void RefreshNavigation()
     {
@@ -282,13 +337,24 @@ public partial class MainWindow : Window
         if (id is Guid value) ProgramList.SelectedItem = rows.FirstOrDefault(r => r.Id == value);
     }
     private async Task SelectAfterEditorAsync(Guid? id) { if (await RequestLeaveEditorAsync()) SelectProgram(id); }
-    public async void ShowPage(int index)
+    public void ShowPage(int index) => _ = ShowPageAsync(index);
+    public async Task ShowPageAsync(int index, Guid? selectProgram = null)
     {
         if (!await RequestLeaveEditorAsync()) return;
         if (Application.Current is App application) application.OpenMain(); else { Show(); Activate(); }
-        if (index == 0) { scope = "all"; Navigate("programs"); ApplyFilter(); }
+        if (index == 0)
+        {
+            scope = "all"; SearchBox.Clear(); KindFilter.SelectedIndex = 0; Navigate("programs"); ApplyFilter();
+            if (selectProgram is Guid value) ProgramList.SelectedItem = rows.FirstOrDefault(r => r.Id == value);
+        }
         else if (index == 3) Navigate("settings");
         else { Navigate("activity"); ActivityTabs.SelectedIndex = index == 2 ? 1 : 0; await GuardAsync(RefreshRecordsAsync); }
+    }
+    private static bool IsInsideButton(DependencyObject? source)
+    {
+        for (var current = source; current is not null; current = VisualTreeHelper.GetParent(current))
+            if (current is System.Windows.Controls.Primitives.ButtonBase) return true;
+        return false;
     }
     private async void ProgramSelected(object sender, SelectionChangedEventArgs e)
     {
@@ -297,10 +363,10 @@ public partial class MainWindow : Window
         ClearLog(); Metrics.Text = ""; UpdateDetails(); UpdateProgramHistory(); ApplyAdaptiveLayout();
         await GuardAsync(RefreshRecordsAsync);
     }
-    private void ProgramDoubleClick(object sender, MouseButtonEventArgs e) { if (selected is not null && e.OriginalSource is not System.Windows.Controls.Button) { narrowDetail = true; ApplyAdaptiveLayout(); } }
+    private void ProgramDoubleClick(object sender, MouseButtonEventArgs e) { if (selected is not null && !IsInsideButton(e.OriginalSource as DependencyObject)) { narrowDetail = true; ApplyAdaptiveLayout(); } }
     private void ProgramKeyDown(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Enter && selected is not null && e.OriginalSource is not System.Windows.Controls.Button) { narrowDetail = true; ApplyAdaptiveLayout(); e.Handled = true; }
+        if (e.Key == Key.Enter && selected is not null && !IsInsideButton(e.OriginalSource as DependencyObject)) { narrowDetail = true; ApplyAdaptiveLayout(); e.Handled = true; }
         if (e.Key == Key.F10 && Keyboard.Modifiers == ModifierKeys.Shift && selected is not null) { ShowProgramMenu(selected.Id, ProgramList); e.Handled = true; }
     }
     private void ApplyAdaptiveLayout()
@@ -356,10 +422,21 @@ public partial class MainWindow : Window
     private void UpdateStatusBar()
     {
         var error = supervisor.StorageError; bool failing = error is not null;
-        StorageIcon.Text = failing ? "\uE7BA" : "\uE73E";
-        StorageIcon.SetResourceReference(TextBlock.ForegroundProperty, failing ? "DangerBrush" : "SuccessBrush");
-        StorageStatus.Text = Text.Get(failing ? "StatusStorageFailed" : "StatusStorageOk"); StorageStatus.ToolTip = error;
-        if (store.LogQuota is { } quota) OutputUsage.Text = Text.Format("OutputUsage", FormatSize(quota.UsedBytes), FormatSize(quota.Limit));
+        if (lastStorageFailing != failing)
+        {
+            lastStorageFailing = failing;
+            StorageIcon.Text = failing ? "\uE7BA" : "\uE73E";
+            StorageIcon.SetResourceReference(TextBlock.ForegroundProperty, failing ? "DangerBrush" : "SuccessBrush");
+            StorageStatus.Text = Text.Get(failing ? "StatusStorageFailed" : "StatusStorageOk");
+        }
+        StorageStatus.ToolTip = error;
+        if (store.LogQuota is { } quota)
+        {
+            var nextUsage = Text.Format("OutputUsage", FormatSize(quota.UsedBytes), FormatSize(quota.Limit));
+            if (nextUsage != lastQuotaText) { lastQuotaText = nextUsage; OutputUsage.Text = nextUsage; }
+            OutputSeparator.Visibility = OutputUsage.Visibility = Visibility.Visible;
+        }
+        else OutputSeparator.Visibility = OutputUsage.Visibility = Visibility.Collapsed;
     }
     private static string FormatSize(long bytes) => bytes >= 1L << 30
         ? (bytes / (double)(1L << 30)).ToString("0.#", CultureInfo.CurrentUICulture) + " GiB"
@@ -370,6 +447,15 @@ public partial class MainWindow : Window
         historical = null; narrowDetail = false; ClearLog(); UpdateDetails(); ApplyAdaptiveLayout();
     }
 
+    private bool CachedPendingConfiguration(ProgramSnapshot snapshot)
+    {
+        if (!snapshot.Runtime.Active || snapshot.Config.Version == snapshot.Runtime.ConfigVersion) return false;
+        if (pendingCache is { } cached && cached.Id == snapshot.Config.Id && cached.ConfigVersion == snapshot.Config.Version && cached.RunConfigVersion == snapshot.Runtime.ConfigVersion)
+            return cached.Pending;
+        bool pending = ProgramActionPolicy.HasPendingConfiguration(snapshot);
+        pendingCache = (snapshot.Config.Id, snapshot.Config.Version, snapshot.Runtime.ConfigVersion, pending);
+        return pending;
+    }
     private void UpdateDetails()
     {
         if (!ready) return;
@@ -380,18 +466,28 @@ public partial class MainWindow : Window
         if (!exists) { ClearLog(); return; }
         DetailName.Text = historical?.ProgramName ?? snapshot!.Config.Name;
         DetailStatus.Text = historical is not null ? Text.Get("ExecutionRecord") + " · " + historical.DisplayOutcome : selected!.Status + " · " + selected.Kind;
+        var primary = historical is null && snapshot is not null ? ProgramActionPolicy.Primary(snapshot) : null;
+        bool showHeaderPrimary = primary is not null && primary.Signal is not null && layoutNarrow == true;
+        DetailPrimaryButton.Visibility = showHeaderPrimary ? Visibility.Visible : Visibility.Collapsed;
+        if (showHeaderPrimary) { DetailPrimaryButton.Content = Text.Get(primary!.Label); DetailPrimaryButton.IsEnabled = true; }
         RestartButton.Visibility = historical is null && snapshot is not null && ProgramActionPolicy.CanRestart(snapshot) ? Visibility.Visible : Visibility.Collapsed;
-        FailurePanel.Visibility = historical is null && snapshot is not null && ProgramActionPolicy.NeedsAttention(snapshot) ? Visibility.Visible : Visibility.Collapsed;
+        bool needsAttention = historical is null && snapshot is not null && ProgramActionPolicy.NeedsAttention(snapshot);
+        FailurePanel.Visibility = needsAttention ? Visibility.Visible : Visibility.Collapsed;
         FailureText.Text = snapshot?.Runtime.Error ?? Text.Get(snapshot?.Runtime.CleanupFailed == true ? "CleanupFailedHint" : "FailureHint");
-        bool pending = historical is null && snapshot is not null && ProgramActionPolicy.HasPendingConfiguration(snapshot);
+        FailurePrimaryButton.Visibility = needsAttention && primary?.Signal is not null ? Visibility.Visible : Visibility.Collapsed;
+        if (FailurePrimaryButton.Visibility == Visibility.Visible) FailurePrimaryButton.Content = Text.Get(primary!.Label);
+        FailureClearButton.Visibility = needsAttention && snapshot?.Runtime.Phase == Phase.Fatal ? Visibility.Visible : Visibility.Collapsed;
+        bool pending = historical is null && snapshot is not null && CachedPendingConfiguration(snapshot);
         PendingPanel.Visibility = pending ? Visibility.Visible : Visibility.Collapsed;
         PendingText.Text = Text.Get("Pending");
+        PendingRestartButton.Visibility = pending && snapshot is not null && ProgramActionPolicy.CanRestart(snapshot) ? Visibility.Visible : Visibility.Collapsed;
         ConfigDescription.Text = snapshot is null ? Text.Get("DeletedProgram") : ConfigurationSummary(snapshot.Config);
         if (historical is not null) ConfigDescription.Text = Text.Format("HistoryConfigHint", historical.Run.ConfigVersion) + "\n\n" + ConfigDescription.Text;
         RerunButton.Visibility = historical is not null && snapshot?.Config.Kind == ProgramKind.Oneshot ? Visibility.Visible : Visibility.Collapsed;
         RerunButton.IsEnabled = historical is not null && ProgramActionPolicy.CanRerun(historical.Run, snapshot);
         RerunButton.ToolTip = RerunButton.IsEnabled ? Text.Get("RerunCurrent") : Text.Get("RerunUnavailable");
         var run = historical?.Run ?? (snapshot?.Runtime.RunId is Guid runId ? programRuns.FirstOrDefault(r => r.Id == runId) : programRuns.FirstOrDefault(r => r.ProgramId == snapshot?.Config.Id));
+        bool runIsLive = historical is null && snapshot?.Runtime.Active == true && run?.Id == snapshot.Runtime.RunId;
         RunDescription.Text = run is null ? Text.Get(snapshot?.Runtime.Active == true ? "PreparingOutput" : "NoOutput")
             : Text.Format("RunDescription", run.Started.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.CurrentUICulture), run.ConfigVersion, historical?.DisplayCode ?? (run.Ended is null ? Text.Get("RunInProgress") : new HistoryRow(run, "").DisplayOutcome));
         // A service that restarts keeps its earlier output on screen (usually the crash that caused the restart).
@@ -411,12 +507,14 @@ public partial class MainWindow : Window
                 ClearLog(); displayedRun = run?.Id; displayedProgram = snapshot?.Config.Id; displayedHistorical = historical is not null;
                 if (run?.LogDirectory is string directory)
                 {
-                    logView = new(directory, encoding) { OpenSeparate = () => OpenLogWindow(run, encoding) };
+                    logView = new(directory, encoding, isLive: runIsLive) { OpenSeparate = () => OpenLogWindow(run, encoding) };
+                    logView.SetHostMinimized(!IsActivelyShown);
                     LogHost.Content = logView;
                 }
             }
         }
-        if (logView is null) LogHost.Content = new TextBlock { Text = Text.Get("NoOutput"), Style = (Style)FindResource("Caption"), Margin = new(0, 16, 0, 0) };
+        else logView?.SetLive(runIsLive);
+        if (logView is null && !ReferenceEquals(LogHost.Content, noOutputPlaceholder)) LogHost.Content = noOutputPlaceholder;
         if (historical is not null || snapshot?.Runtime.Active != true) Metrics.Text = "";
     }
     private static string ConfigurationSummary(ProgramConfig config)
@@ -437,19 +535,24 @@ public partial class MainWindow : Window
     private void ClearLog() { logView?.Dispose(); logView = null; LogHost.Content = null; displayedRun = null; displayedProgram = null; displayedHistorical = false; }
     private void Sample()
     {
-        if (!IsVisible || page != "programs" || historical is not null || selected is null) return;
+        if (!IsActivelyShown || page != "programs" || historical is not null || selected is null) return;
         var snapshot = selected.Snapshot;
-        if (snapshot.Runtime.Pid is not int pid || !snapshot.Runtime.Active) { Metrics.Text = ""; return; }
-        try
-        {
-            using var process = Process.GetProcessById(pid);
-            if (snapshot.Runtime.CreationTime is not long identity || process.StartTime.ToFileTimeUtc() != identity) { Metrics.Text = Text.Get("Metrics") + " · " + Text.Get("Unavailable"); return; }
-            var cpu = process.TotalProcessorTime; var now = DateTime.UtcNow;
-            var percent = lastMetrics.TryGetValue(snapshot.Config.Id, out var old) && now > old.At ? Math.Clamp((cpu - old.Cpu).TotalSeconds / (now - old.At).TotalSeconds / Environment.ProcessorCount * 100, 0, 100).ToString("F1", CultureInfo.CurrentUICulture) + "%" : "—";
-            lastMetrics[snapshot.Config.Id] = (cpu, now);
-            Metrics.Text = Text.Format("ProcessMetrics", pid, percent, (process.WorkingSet64 / 1048576d).ToString("F1", CultureInfo.CurrentUICulture));
-        }
-        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or Win32Exception) { Metrics.Text = Text.Get("Metrics") + " · " + Text.Get("Unavailable"); }
+        if (snapshot.Runtime.Pid is not int pid || snapshot.Runtime.CreationTime is not long identity || snapshot.Runtime.RunId is not Guid runId || !snapshot.Runtime.Active) { Metrics.Text = ""; return; }
+        if (!Native.TrySampleProcess(pid, identity, out var cpu, out var workingSet)) { Metrics.Text = Text.Get("Metrics") + " · " + Text.Get("Unavailable"); return; }
+        var now = DateTime.UtcNow;
+        var percent = lastMetrics.TryGetValue(runId, out var old) && now > old.At
+            ? Math.Clamp((cpu - old.Cpu).TotalSeconds / (now - old.At).TotalSeconds / Environment.ProcessorCount * 100, 0, 100).ToString("F1", CultureInfo.CurrentUICulture) + "%" : "—";
+        lastMetrics[runId] = (cpu, now);
+        Metrics.Text = Text.Format("ProcessMetrics", pid, percent, (workingSet / 1048576d).ToString("F1", CultureInfo.CurrentUICulture));
+    }
+    private async void DetailPrimaryClick(object sender, RoutedEventArgs e) { if (selected is not null) await GuardAsync(() => PerformPrimaryAsync(selected.Id)); }
+    private async void ClearFailureClick(object sender, RoutedEventArgs e)
+    {
+        if (selected is null) return;
+        var snapshot = supervisor.Snapshot.FirstOrDefault(s => s.Config.Id == selected.Id);
+        if (snapshot is null || snapshot.Runtime.Phase != Phase.Fatal) return;
+        if (snapshot.UnresolvedPid is int pid && !Ask(Text.Format("ClearUnresolvedConfirm", pid, snapshot.Config.Name), "OK", DialogTone.Warning)) return;
+        await GuardAsync(() => supervisor.SendAsync(snapshot.Config.Id, Signal.ClearFailure));
     }
 
     public async Task PerformPrimaryAsync(Guid id)
@@ -547,8 +650,26 @@ public partial class MainWindow : Window
     }
     private async Task DeleteAsync(Guid id)
     {
-        var config = supervisor.Snapshot.FirstOrDefault(s => s.Config.Id == id)?.Config;
-        if (config is not null && Ask(Text.Format("DeleteProgramPrompt", config.Name), "DeleteAction", DialogTone.Danger)) await supervisor.DeleteAsync(id);
+        var snapshot = supervisor.Snapshot.FirstOrDefault(s => s.Config.Id == id);
+        if (snapshot is null || !Ask(Text.Format("DeleteProgramPrompt", snapshot.Config.Name), "DeleteAction", DialogTone.Danger)) return;
+        // Stop active or backing-off programs first so DeleteAsync matches what DeleteProgramPrompt promises.
+        if (snapshot.Runtime.Active || snapshot.Runtime.Phase == Phase.Backoff)
+        {
+            await supervisor.SendAsync(id, Signal.Stop);
+            var deadline = Stopwatch.GetTimestamp() + (long)((snapshot.Config.Launch.StopWaitSeconds + 6) * Stopwatch.Frequency);
+            while (Stopwatch.GetTimestamp() < deadline)
+            {
+                var current = supervisor.Snapshot.FirstOrDefault(s => s.Config.Id == id);
+                if (current is null) return;
+                if (!current.Runtime.Active && current.Runtime.Phase != Phase.Backoff) break;
+                if (current.Runtime.CleanupFailed) throw new InvalidOperationException(Text.Get("DeleteStopFailed"));
+                await Task.Delay(100);
+            }
+            var after = supervisor.Snapshot.FirstOrDefault(s => s.Config.Id == id);
+            if (after is null) return;
+            if (after.Runtime.Active || after.Runtime.Phase == Phase.Backoff) throw new InvalidOperationException(Text.Get("DeleteStopFailed"));
+        }
+        await supervisor.DeleteAsync(id);
     }
     private void ImportClick(object sender, RoutedEventArgs e) => new ImportWindow(supervisor) { Owner = this }.ShowDialog();
 
@@ -665,8 +786,14 @@ public partial class MainWindow : Window
     private void OpenLogWindow(RunRecord run, int encoding)
     {
         if (run.LogDirectory is null) return;
-        if (logWindows.TryGetValue(run.Id, out var existing)) { existing.Show(); existing.Activate(); return; }
-        var window = new LogWindow(run.LogDirectory, encoding); logWindows[run.Id] = window;
+        if (logWindows.TryGetValue(run.Id, out var existing))
+        {
+            existing.Show();
+            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
+            existing.Activate();
+            return;
+        }
+        var window = new LogWindow(run.LogDirectory, encoding, isLive: run.Ended is null); logWindows[run.Id] = window;
         window.Closed += (_, _) => logWindows.Remove(run.Id); window.Show();
     }
 
@@ -687,14 +814,17 @@ public partial class MainWindow : Window
         panel.Children.Add(new Label { Content = Text.Get("Language"), Target = language }); panel.Children.Add(language);
         language.SelectionChanged += async (_, _) => await GuardAsync(() => store.SetSettingAsync("language", (string)language.SelectedValue));
         Heading("Notifications"); Hint("NotificationHint");
-        var notifications = new CheckBox { Content = Text.Get("Notifications"), IsChecked = shell.NotificationsEnabled, Margin = new(0, 0, 0, 12) };
+        var notifications = new CheckBox { Content = Text.Get("Notifications"), IsChecked = shell.NotificationsEnabled, Margin = new(0, 0, 0, 8) };
         notifications.Click += async (_, _) => await GuardAsync(async () => { await store.SetSettingAsync("notifications", notifications.IsChecked == true ? "true" : "false"); shell.NotificationsEnabled = notifications.IsChecked == true; }); panel.Children.Add(notifications);
+        notificationErrorText = new TextBlock { Style = (Style)FindResource("Caption"), Margin = new(0, 0, 0, 12), Visibility = Visibility.Collapsed };
+        notificationErrorText.SetResourceReference(TextBlock.ForegroundProperty, "WarningBrush");
+        panel.Children.Add(notificationErrorText);
         Heading("LoginStartup");
-        var startup = new TextBlock { Style = (Style)FindResource("Caption"), Margin = new(0, 0, 0, 10) }; panel.Children.Add(startup);
-        startup.Loaded += async (_, _) => await GuardAsync(async () => startup.Text = await StartupTextAsync());
+        startupStatusText = new TextBlock { Style = (Style)FindResource("Caption"), Margin = new(0, 0, 0, 10) }; panel.Children.Add(startupStatusText);
+        startupStatusText.Loaded += async (_, _) => await GuardAsync(async () => startupStatusText.Text = await StartupTextAsync());
         var startupActions = new WrapPanel(); panel.Children.Add(startupActions);
-        startupActions.Children.Add(Button("LoginEnable", async () => { await shell.SetStartupAsync(true); startup.Text = await StartupTextAsync(); }));
-        startupActions.Children.Add(Button("LoginDisable", async () => { await shell.SetStartupAsync(false); startup.Text = await StartupTextAsync(); }));
+        startupActions.Children.Add(Button("LoginEnable", async () => { await shell.SetStartupAsync(true); startupStatusText.Text = await StartupTextAsync(); }));
+        startupActions.Children.Add(Button("LoginDisable", async () => { await shell.SetStartupAsync(false); startupStatusText.Text = await StartupTextAsync(); }));
         startupActions.Children.Add(Button("LoginSettings", () => { ShellIntegration.Open("ms-settings:startupapps"); return Task.CompletedTask; }));
         foreach (var action in startupActions.Children.OfType<Button>().Take(2)) action.IsEnabled = shell.Packaged;
         Heading("EnvironmentTitle"); Hint("EnvironmentHint");
@@ -712,42 +842,46 @@ public partial class MainWindow : Window
         var dataActions = new WrapPanel(); panel.Children.Add(dataActions);
         dataActions.Children.Add(Button("OpenData", () => { ShellIntegration.Open(store.Root); return Task.CompletedTask; }));
         dataActions.Children.Add(Button("Import", () => { new ImportWindow(supervisor) { Owner = this }.ShowDialog(); return Task.CompletedTask; }));
-        dataActions.Children.Add(Button("Backup", async () => { var dialog = new SaveFileDialog { Filter = "SQLite|*.db", FileName = "barback-backup.db" }; if (dialog.ShowDialog(this) == true) await store.BackupDatabaseAsync(dialog.FileName); }));
-        dataActions.Children.Add(Button("Export", async () => { var dialog = new SaveFileDialog { Filter = "JSON|*.json", FileName = "barback-config.json" }; if (dialog.ShowDialog(this) == true) await store.ExportPortableAsync(dialog.FileName); }));
-        dataActions.Children.Add(Button("Restore", RestoreAsync));
-        panel.Children.Add(Button("Diagnostics", async () => { var dialog = new SaveFileDialog { Filter = "ZIP|*.zip", FileName = "barback-diagnostics.zip" }; if (dialog.ShowDialog(this) == true) await shell.DiagnosticsAsync(dialog.FileName, supervisor, store); }));
+        dataActions.Children.Add(Button("Backup", async () => { var dialog = new SaveFileDialog { Filter = "SQLite|*.db", FileName = "barback-backup.db" }; if (dialog.ShowDialog(this) == true) { await store.BackupDatabaseAsync(dialog.FileName); Dialog.Notify(Text.Get("OperationSucceeded"), DialogTone.Info, this); } }));
+        dataActions.Children.Add(Button("Export", async () => { var dialog = new SaveFileDialog { Filter = "JSON|*.json", FileName = "barback-config.json" }; if (dialog.ShowDialog(this) == true) { await store.ExportPortableAsync(dialog.FileName); Dialog.Notify(Text.Get("OperationSucceeded"), DialogTone.Info, this); } }));
+        dataActions.Children.Add(Button("Restore", async () => { if (await RestoreAsync()) Dialog.Notify(Text.Get("OperationSucceeded"), DialogTone.Info, this); }));
+        panel.Children.Add(Button("Diagnostics", async () => { var dialog = new SaveFileDialog { Filter = "ZIP|*.zip", FileName = "barback-diagnostics.zip" }; if (dialog.ShowDialog(this) == true) { await shell.DiagnosticsAsync(dialog.FileName, supervisor, store); Dialog.Notify(Text.Get("OperationSucceeded"), DialogTone.Info, this); } }));
         panel.Children.Add(Button("Updates", () => { ShellIntegration.Open("https://github.com/oyasmi/barback/releases"); return Task.CompletedTask; }));
         panel.Children.Add(Button("Exit", () => Application.Current is App app ? app.ExitAsync() : Task.CompletedTask));
         return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
     private async Task<string> StartupTextAsync() => Text.Get("Startup" + await shell.StartupStateAsync());
-    private async Task RestoreAsync()
+    private async Task<bool> RestoreAsync()
     {
-        var dialog = new OpenFileDialog { Filter = "Barback configuration|*.json" }; if (dialog.ShowDialog(this) != true) return;
+        var dialog = new OpenFileDialog { Filter = "Barback configuration|*.json" }; if (dialog.ShowDialog(this) != true) return false;
         var restored = ConfigurationBackupReader.Read(await File.ReadAllTextAsync(dialog.FileName), new DpapiProtector());
         // Restored programs never overwrite existing ones: collisions get a localized "(restored)" / "(restored 2)" suffix.
         var used = supervisor.Snapshot.Select(s => s.Config.NameKey).ToHashSet();
         string Suffix(int attempt) => attempt == 1 ? Text.Get("RestoredSuffix") : Text.Format("RestoredSuffixN", attempt);
         await supervisor.ImportAsync(restored.Select(c => c with { Name = ProgramNames.MakeUnique(c.Name, Suffix, used) }).ToArray());
+        return true;
     }
     private async void OnKey(object sender, KeyEventArgs e)
     {
         if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.F)
         {
-            if (editor is null)
+            if (editor is null && page != "settings")
             {
                 if (page == "programs" && DetailPane.IsKeyboardFocusWithin && DetailTabs.SelectedIndex == 0 && logView is not null) logView.FocusSearch();
                 else (page == "activity" ? ActivityTabs.SelectedIndex == 0 ? HistorySearch : EventSearch : SearchBox).Focus();
                 e.Handled = true;
             }
         }
-        if ((Keyboard.Modifiers & ModifierKeys.Control) != 0 && e.Key == Key.N) { e.Handled = true; await GuardAsync(() => EditAsync(null, (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? ProgramKind.Oneshot : ProgramKind.Service)); }
+        if (editor is null && e.Key == Key.N && (Keyboard.Modifiers == ModifierKeys.Control || Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift)) && e.OriginalSource is not System.Windows.Controls.Primitives.TextBoxBase)
+        {
+            e.Handled = true; await GuardAsync(() => EditAsync(null, (Keyboard.Modifiers & ModifierKeys.Shift) != 0 ? ProgramKind.Oneshot : ProgramKind.Service));
+        }
         if (editor is null && e.OriginalSource is not TextBox && ProgramList.IsKeyboardFocusWithin && selected is not null)
         {
             if (e.Key == Key.D && Keyboard.Modifiers == ModifierKeys.Control) { e.Handled = true; await GuardAsync(() => CopyAsync(selected.Id)); }
             if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None) { e.Handled = true; await GuardAsync(() => DeleteAsync(selected.Id)); }
         }
-        if (e.Key == Key.Escape && editor is null && page == "programs" && narrowDetail && ActualWidth < 1060) { BackClick(this, e); e.Handled = true; }
+        if (e.Key == Key.Escape && editor is null && page == "programs" && (historical is not null || (narrowDetail && layoutNarrow == true))) { BackClick(this, e); e.Handled = true; }
     }
     private async void OnClosing(object? sender, CancelEventArgs e)
     {

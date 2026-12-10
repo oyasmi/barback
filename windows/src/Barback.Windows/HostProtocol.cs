@@ -12,13 +12,15 @@ public sealed class HostProtocol(Stream stream)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(message); if (bytes.Length > MaxBytes) throw new InvalidDataException("Host message too long.");
         var prefix = new byte[4]; BinaryPrimitives.WriteInt32LittleEndian(prefix, bytes.Length);
-        await writes.WaitAsync(token); try { await stream.WriteAsync(prefix, token); await stream.WriteAsync(bytes, token); await stream.FlushAsync(token); } finally { writes.Release(); }
+        await writes.WaitAsync(token).ConfigureAwait(false);
+        try { await stream.WriteAsync(prefix, token).ConfigureAwait(false); await stream.WriteAsync(bytes, token).ConfigureAwait(false); await stream.FlushAsync(token).ConfigureAwait(false); }
+        finally { writes.Release(); }
     }
     public async Task<HostMessage> ReadAsync(CancellationToken token)
     {
-        var prefix = new byte[4]; await stream.ReadExactlyAsync(prefix, token); var length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
+        var prefix = new byte[4]; await stream.ReadExactlyAsync(prefix, token).ConfigureAwait(false); var length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
         if (length <= 0 || length > MaxBytes) throw new InvalidDataException("Invalid host message length.");
-        var data = new byte[length]; await stream.ReadExactlyAsync(data, token); var message = JsonSerializer.Deserialize<HostMessage>(data) ?? throw new InvalidDataException("Invalid host message.");
+        var data = new byte[length]; await stream.ReadExactlyAsync(data, token).ConfigureAwait(false); var message = JsonSerializer.Deserialize<HostMessage>(data) ?? throw new InvalidDataException("Invalid host message.");
         if (message.Version != 1) throw new InvalidDataException("Unsupported host protocol version."); return message;
     }
 }

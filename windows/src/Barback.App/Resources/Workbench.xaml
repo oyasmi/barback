@@ -2,9 +2,9 @@
   <SolidColorBrush x:Key="ShellBrush" Color="#F3F4F7"/><SolidColorBrush x:Key="SurfaceBrush" Color="#FFFFFF"/>
   <SolidColorBrush x:Key="DetailBrush" Color="#F8F9FB"/><SolidColorBrush x:Key="PrimaryTextBrush" Color="#25282E"/>
   <SolidColorBrush x:Key="SecondaryTextBrush" Color="#656B77"/><SolidColorBrush x:Key="LineBrush" Color="#E7E9EE"/>
-  <SolidColorBrush x:Key="AccentBrush" Color="#0067B8"/><SolidColorBrush x:Key="AccentForegroundBrush" Color="#FFFFFF"/>
+  <SolidColorBrush x:Key="AccentBrush" Color="#0067B8"/><SolidColorBrush x:Key="AccentHoverBrush" Color="#005A9E"/><SolidColorBrush x:Key="AccentForegroundBrush" Color="#FFFFFF"/>
   <SolidColorBrush x:Key="SelectedBrush" Color="#EAF3FC"/><SolidColorBrush x:Key="SuccessBrush" Color="#16794D"/>
-  <SolidColorBrush x:Key="WarningBrush" Color="#996718"/><SolidColorBrush x:Key="DangerBrush" Color="#B63C36"/>
+  <SolidColorBrush x:Key="WarningBrush" Color="#996718"/><SolidColorBrush x:Key="DangerBrush" Color="#B63C36"/><SolidColorBrush x:Key="DangerHoverBrush" Color="#992D28"/>
   <SolidColorBrush x:Key="NoticeBrush" Color="#FFF8E8"/><SolidColorBrush x:Key="ErrorSurfaceBrush" Color="#FFF2EF"/>
   <BooleanToVisibilityConverter x:Key="BoolVisibility"/>
   <Style x:Key="WorkbenchButton" TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
@@ -13,6 +13,30 @@
   </Style>
   <Style x:Key="AccentButton" TargetType="Button" BasedOn="{StaticResource WorkbenchButton}">
     <Setter Property="Background" Value="{DynamicResource AccentBrush}"/><Setter Property="Foreground" Value="{DynamicResource AccentForegroundBrush}"/>
+    <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
+        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource AccentHoverBrush}"/><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource AccentHoverBrush}"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.88"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.45"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <Style x:Key="DangerButton" TargetType="Button" BasedOn="{StaticResource AccentButton}">
+    <Setter Property="Background" Value="{DynamicResource DangerBrush}"/><Setter Property="BorderBrush" Value="{DynamicResource DangerBrush}"/>
+    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="Button">
+      <Border x:Name="Chrome" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1" CornerRadius="4" Padding="{TemplateBinding Padding}">
+        <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="{TemplateBinding VerticalContentAlignment}"/>
+      </Border>
+      <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Chrome" Property="Background" Value="{DynamicResource DangerHoverBrush}"/><Setter TargetName="Chrome" Property="BorderBrush" Value="{DynamicResource DangerHoverBrush}"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter TargetName="Chrome" Property="Opacity" Value="0.88"/></Trigger>
+        <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Chrome" Property="Opacity" Value="0.45"/></Trigger>
+      </ControlTemplate.Triggers>
+    </ControlTemplate></Setter.Value></Setter>
   </Style>
   <Style x:Key="QuietButton" TargetType="Button" BasedOn="{StaticResource WorkbenchButton}">
     <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>

@@ -4,8 +4,10 @@ namespace Barback.Core;
 public sealed record FieldError(string Field, string Message, int? Line = null);
 public static class ConfigurationValidator
 {
+    static ConfigurationValidator() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     public const long MinLogSegmentBytes = 64 * 1024, MaxLogSegmentBytes = 256L * 1024 * 1024, MaxLogBudgetBytes = 512L * 1024 * 1024;
     public const int MaxLogSegments = 20;
+    public const double MaxTimeoutSeconds = 365d * 86_400, MaxBackoffSeconds = 86_400, MaxStormWindowSeconds = 30d * 86_400;
     public static IReadOnlyList<FieldError> Validate(ProgramConfig c, bool forLaunch = true)
     {
         var errors = new List<FieldError>();
@@ -19,15 +21,14 @@ public static class ConfigurationValidator
         Check(double.IsFinite(l.StopWaitSeconds) && l.StopWaitSeconds >= 0 && l.StopWaitSeconds <= 300, "StopWaitSeconds", "Use 0–300 seconds.");
         Check(double.IsFinite(p.StartSeconds) && p.StartSeconds >= 0 && p.StartSeconds <= 3600, "StartSeconds", "Use 0–3600 seconds.");
         Check(p.StartRetries is >= 0 and <= 100, "StartRetries", "Use 0–100 retries.");
-        Check(double.IsFinite(p.TimeoutSeconds) && p.TimeoutSeconds >= 0, "Timeout", "Timeout must be non-negative.");
-        Check(double.IsFinite(p.BackoffBaseSeconds) && p.BackoffBaseSeconds > 0 && double.IsFinite(p.BackoffMaxSeconds) && p.BackoffMaxSeconds >= p.BackoffBaseSeconds, "Backoff", "Invalid backoff range.");
-        Check(p.StormLimit > 0 && double.IsFinite(p.StormWindowSeconds) && p.StormWindowSeconds > 0, "Storm", "Invalid storm limits.");
+        Check(double.IsFinite(p.TimeoutSeconds) && p.TimeoutSeconds >= 0 && p.TimeoutSeconds <= MaxTimeoutSeconds, "Timeout", "Timeout must be non-negative.");
+        Check(double.IsFinite(p.BackoffBaseSeconds) && p.BackoffBaseSeconds > 0 && double.IsFinite(p.BackoffMaxSeconds) && p.BackoffMaxSeconds >= p.BackoffBaseSeconds && p.BackoffMaxSeconds <= MaxBackoffSeconds, "Backoff", "Invalid backoff range.");
+        Check(p.StormLimit is > 0 and <= 10_000 && double.IsFinite(p.StormWindowSeconds) && p.StormWindowSeconds > 0 && p.StormWindowSeconds <= MaxStormWindowSeconds, "Storm", "Invalid storm limits.");
         Check(p.ExpectedCodes.Length > 0 && p.HistoryLimit is >= 1 and <= 10000, "History", "Invalid exit codes or history limit.");
         bool logRangeOk = l.LogSegmentBytes is >= MinLogSegmentBytes and <= MaxLogSegmentBytes && l.LogSegments is >= 0 and <= MaxLogSegments;
         Check(logRangeOk, "Logs", "Invalid log budget.");
         // Both streams may keep every segment; half of the 1 GiB global budget is the most one program may claim.
         if (logRangeOk) Check(2 * l.LogSegmentBytes * (l.LogSegments + 1L) <= MaxLogBudgetBytes, "Logs", "Log budget too large: reduce the segment size or count.");
-        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         try { _ = Encoding.GetEncoding(l.EncodingCodePage); } catch (ArgumentException) { errors.Add(new("Encoding", "Unsupported encoding.")); }
         var keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var e in l.Environment)

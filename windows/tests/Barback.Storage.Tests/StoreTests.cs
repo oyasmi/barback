@@ -243,4 +243,24 @@ public sealed class StoreTests : IAsyncLifetime
         foreach (var run in await store.RunsAsync()) await store.EndRunAsync(run.Id, Phase.Exited, EndReason.Natural, 0);
         Assert.False(await store.HasUnfinishedRunsAsync());
     }
+
+    [Fact]
+    public async Task UnfinishedRunsReturnsOpenRowsAndMaintenanceReclaimsActiveRotatedSegments()
+    {
+        var c = await store.SaveAsync(Draft("svc"), 0);
+        var activeRun = Guid.NewGuid();
+        var dir = Path.Combine(root, "logs", "programs", c.Id.ToString("N"), activeRun.ToString("N"));
+        Directory.CreateDirectory(dir);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "stdout.log"), new byte[100]);
+        await File.WriteAllBytesAsync(Path.Combine(dir, "stdout.log.1"), new byte[900]);
+        await store.BeginRunAsync(new(activeRun, c.Id, 1, 1, DateTimeOffset.UtcNow, LogDirectory: dir));
+        Assert.Equal(activeRun, (await store.UnfinishedRunsAsync()).Single().Id);
+
+        var quota = new LogQuota(1000, initialBytes: 1000);
+        store.LogQuota = quota;
+        await store.MaintainAsync();
+        Assert.False(File.Exists(Path.Combine(dir, "stdout.log.1")), "oldest rotated segment is reclaimed under global pressure");
+        Assert.True(File.Exists(Path.Combine(dir, "stdout.log")), "active log file is never deleted");
+        Assert.Equal(100, quota.UsedBytes);
+    }
 }

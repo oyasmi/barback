@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Threading.Channels;
 using System.Text;
 namespace Barback.Core;
@@ -6,7 +7,8 @@ namespace Barback.Core;
 public sealed class LogCollector : IAsyncDisposable
 {
     private const int ChunkSize = 16384;
-    private readonly Channel<byte[]> queue = Channel.CreateBounded<byte[]>(new BoundedChannelOptions(64) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
+    private readonly record struct LogChunk(byte[] Buffer, int Length);
+    private readonly Channel<LogChunk> queue = Channel.CreateBounded<LogChunk>(new BoundedChannelOptions(64) { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.Wait });
     private readonly string path;
     private readonly long segmentBytes;
     private readonly int segments;
@@ -34,20 +36,32 @@ public sealed class LogCollector : IAsyncDisposable
     }
     private async Task ReadAsync(Stream stream)
     {
+        byte[]? rented = null;
         try
         {
             while (!lifetime.IsCancellationRequested)
             {
-                var bytes = new byte[ChunkSize]; var n = await stream.ReadAsync(bytes, lifetime.Token);
+                rented ??= ArrayPool<byte>.Shared.Rent(ChunkSize);
+                var n = await stream.ReadAsync(rented.AsMemory(0, ChunkSize), lifetime.Token).ConfigureAwait(false);
                 if (n == 0) break;
-                if (n != bytes.Length) Array.Resize(ref bytes, n);
-                if (!queue.Writer.TryWrite(bytes)) Drop(n);
+                if (queue.Writer.TryWrite(new(rented, n))) rented = null; // ownership transferred to writer
+                else Drop(n); // reuse buffer without allocating when disk cannot keep up
             }
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
-        finally { queue.Writer.TryComplete(); await stream.DisposeAsync(); }
+        finally
+        {
+            if (rented is not null) ArrayPool<byte>.Shared.Return(rented);
+            queue.Writer.TryComplete();
+            await stream.DisposeAsync().ConfigureAwait(false);
+        }
     }
-    private FileStream Open() => new(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.Asynchronous);
+    private FileStream Open(out long currentLength)
+    {
+        var stream = new FileStream(path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 65536, FileOptions.Asynchronous);
+        currentLength = stream.Length;
+        return stream;
+    }
     private void Rotate()
     {
         if (segments == 0) { DeleteSegment(path); return; }
@@ -68,78 +82,103 @@ public sealed class LogCollector : IAsyncDisposable
         if (runQuota?.TryReserve(bytes, reportPressure: false) == false) { globalQuota?.Release(bytes); return ReserveResult.RunLimit; }
         return ReserveResult.Ok;
     }
+    private static async Task AppendGapAsync(string gapsPath, string line)
+    {
+        using var stream = new FileStream(gapsPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete, 4096, FileOptions.Asynchronous);
+        await stream.WriteAsync(Encoding.UTF8.GetBytes(line)).ConfigureAwait(false);
+    }
     private async Task WriteAsync()
     {
-        FileStream? output = null; long retryAt = 0; long marked = 0; bool runLimited = false; // retry uses the monotonic tick count: a clock change must not stall recovery
+        FileStream? output = null; long segmentWritten = 0; long retryAt = 0; long marked = 0; bool runLimited = false; // retry uses the monotonic tick count: a clock change must not stall recovery
         try
         {
-            await foreach (var bytes in queue.Reader.ReadAllAsync())
+            await foreach (var chunk in queue.Reader.ReadAllAsync().ConfigureAwait(false))
             {
-                if (runLimited || Environment.TickCount64 < retryAt) { Drop(bytes.Length); continue; }
-                bool reserved = false;
                 try
                 {
-                    output ??= Open();
-                    if (output.Length + bytes.Length > segmentBytes) { await output.DisposeAsync(); output = null; Rotate(); output = Open(); }
-                    var reservation = Reserve(bytes.Length);
-                    if (reservation == ReserveResult.GlobalLimit)
+                    if (runLimited || Environment.TickCount64 < retryAt) { Drop(chunk.Length); continue; }
+                    bool reserved = false;
+                    try
                     {
-                        // Free this stream's own rotated segments first, oldest first.
-                        for (int segment = segments; segment >= 1 && reservation == ReserveResult.GlobalLimit; segment--)
+                        output ??= Open(out segmentWritten);
+                        if (segmentWritten + chunk.Length > segmentBytes)
                         {
-                            var old = path + "." + segment;
-                            if (!File.Exists(old)) continue;
-                            DeleteSegment(old); reservation = Reserve(bytes.Length);
+                            await output.DisposeAsync().ConfigureAwait(false); output = null;
+                            Rotate();
+                            output = Open(out segmentWritten);
                         }
+                        var reservation = Reserve(chunk.Length);
                         if (reservation == ReserveResult.GlobalLimit)
                         {
-                            // Nothing of ours left to free: ask for maintenance and drop this chunk; later chunks retry.
-                            globalQuota?.ReportPressure(); Drop(bytes.Length); continue;
+                            // Free this stream's own rotated segments first, oldest first.
+                            for (int segment = segments; segment >= 1 && reservation == ReserveResult.GlobalLimit; segment--)
+                            {
+                                var old = path + "." + segment;
+                                if (!File.Exists(old)) continue;
+                                DeleteSegment(old); reservation = Reserve(chunk.Length);
+                            }
+                            if (reservation == ReserveResult.GlobalLimit)
+                            {
+                                // Nothing of ours left to free: ask for maintenance and drop this chunk; later chunks retry.
+                                globalQuota?.ReportPressure(); Drop(chunk.Length); continue;
+                            }
                         }
+                        if (reservation == ReserveResult.RunLimit)
+                        {
+                            // One-shot history is truncated, not rotated: stop writing and leave a single marker.
+                            runLimited = true; Drop(chunk.Length);
+                            try { await AppendGapAsync(path + ".gaps", $"{DateTimeOffset.UtcNow:O} run-output-limit reached at {runQuota?.UsedBytes}\n").ConfigureAwait(false); }
+                            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+                            continue;
+                        }
+                        reserved = true;
+                        if (DroppedBytes > marked)
+                        {
+                            // Separate sidecar preserves arbitrary byte encodings in business output.
+                            var gapsPath = path + ".gaps";
+                            if (File.Exists(gapsPath) && new FileInfo(gapsPath).Length > 65536) File.Delete(gapsPath);
+                            await AppendGapAsync(gapsPath, $"{DateTimeOffset.UtcNow:O} dropped-total={DroppedBytes}\n").ConfigureAwait(false);
+                            marked = DroppedBytes;
+                        }
+                        await output.WriteAsync(chunk.Buffer.AsMemory(0, chunk.Length)).ConfigureAwait(false);
+                        segmentWritten += chunk.Length;
+                        // Flush user-space buffer to OS page cache once a burst drains so quiet services' output is immediately visible to LogView.
+                        if (!queue.Reader.TryPeek(out _)) await output.FlushAsync().ConfigureAwait(false);
                     }
-                    if (reservation == ReserveResult.RunLimit)
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        // One-shot history is truncated, not rotated: stop writing and leave a single marker.
-                        runLimited = true; Drop(bytes.Length);
-                        await File.AppendAllTextAsync(path + ".gaps", $"{DateTimeOffset.UtcNow:O} run-output-limit reached at {runQuota?.UsedBytes}\n").ConfigureAwait(false);
-                        continue;
+                        if (reserved) Release(chunk.Length);
+                        Drop(chunk.Length);
+                        if (output is not null) { try { await output.DisposeAsync().ConfigureAwait(false); } catch (IOException) { } output = null; segmentWritten = 0; }
+                        retryAt = Environment.TickCount64 + 30_000;
                     }
-                    reserved = true;
-                    if (DroppedBytes > marked)
-                    {
-                        // Separate sidecar preserves arbitrary byte encodings in business output.
-                        if (File.Exists(path + ".gaps") && new FileInfo(path + ".gaps").Length > 65536) File.Delete(path + ".gaps");
-                        await File.AppendAllTextAsync(path + ".gaps", $"{DateTimeOffset.UtcNow:O} dropped-total={DroppedBytes}\n");
-                        marked = DroppedBytes;
-                    }
-                    await output.WriteAsync(bytes);
                 }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                {
-                    if (reserved) Release(bytes.Length);
-                    Drop(bytes.Length);
-                    if (output is not null) { try { await output.DisposeAsync(); } catch (IOException) { } output = null; }
-                    retryAt = Environment.TickCount64 + 30_000;
-                }
+                finally { ArrayPool<byte>.Shared.Return(chunk.Buffer); }
             }
         }
-        finally { if (output is not null) await output.DisposeAsync(); }
+        finally { if (output is not null) await output.DisposeAsync().ConfigureAwait(false); }
     }
     public async ValueTask DisposeAsync()
     {
         if (disposed) return; disposed = true;
         // Usually EOF after Job cleanup; cancellation also bounds inherited-output-handle faults.
-        if (await Task.WhenAny(reader, Task.Delay(1000)) != reader) lifetime.Cancel();
-        await reader; await writer; lifetime.Dispose();
+        if (await Task.WhenAny(reader, Task.Delay(1000)).ConfigureAwait(false) != reader) lifetime.Cancel();
+        await reader.ConfigureAwait(false); await writer.ConfigureAwait(false); lifetime.Dispose();
     }
 }
 public sealed class IncrementalLogDecoder
 {
+    static IncrementalLogDecoder() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+    private readonly Encoding encoding;
     private readonly Decoder decoder;
-    public IncrementalLogDecoder(int codePage) { Encoding.RegisterProvider(CodePagesEncodingProvider.Instance); decoder = Encoding.GetEncoding(codePage).GetDecoder(); }
+    private char[] buffer = [];
+    public IncrementalLogDecoder(int codePage) { encoding = Encoding.GetEncoding(codePage); decoder = encoding.GetDecoder(); }
     public string Decode(ReadOnlySpan<byte> bytes, bool flush = false)
     {
-        var chars = new char[bytes.Length * 2 + 8]; decoder.Convert(bytes, chars, flush, out _, out var used, out _);
-        return new string(chars, 0, used);
+        if (bytes.IsEmpty && !flush) return "";
+        int needed = encoding.GetMaxCharCount(bytes.Length) + 8;
+        if (buffer.Length < needed) buffer = new char[needed];
+        decoder.Convert(bytes, buffer, flush, out _, out var used, out _);
+        return used == 0 ? "" : new string(buffer, 0, used);
     }
 }

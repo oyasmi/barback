@@ -15,20 +15,43 @@ public enum TrayState { Normal, Busy, Attention }
 internal sealed class TrayIcons : IDisposable
 {
     private readonly D.Icon brand;
-    private D.Icon? busy, attention;
+    private D.Icon? normal, busy, attention;
     [DllImport("user32.dll")] private static extern bool DestroyIcon(nint icon);
+    [DllImport("user32.dll")] private static extern int GetSystemMetricsForDpi(int index, uint dpi);
+    [DllImport("user32.dll")] private static extern uint GetDpiForSystem();
 
     public TrayIcons(D.Icon brand) { this.brand = brand; Rebuild(); }
 
-    public D.Icon For(TrayState state) => state switch { TrayState.Attention => attention!, TrayState.Busy => busy!, _ => brand };
+    public D.Icon For(TrayState state) => state switch { TrayState.Attention => attention!, TrayState.Busy => busy!, _ => normal ?? brand };
 
-    /// <summary>Redraws the badges, e.g. after the taskbar switched between light and dark.</summary>
-    public void Rebuild()
+    /// <summary>Builds replacement icons first and returns the previous instances so callers can swap NotifyIcon.Icon before disposing them.</summary>
+    public IDisposable[] Rebuild()
     {
-        busy?.Dispose(); attention?.Dispose();
-        var ring = TaskbarIsLight() ? D.Color.FromArgb(243, 243, 243) : D.Color.FromArgb(32, 32, 32);
-        busy = Badge(D.Color.FromArgb(0xE0, 0x9B, 0x1A), ring);
-        attention = Badge(D.Color.FromArgb(0xD1, 0x34, 0x38), ring);
+        var previous = new List<IDisposable>(3);
+        if (normal is not null) previous.Add(normal);
+        if (busy is not null) previous.Add(busy);
+        if (attention is not null) previous.Add(attention);
+        var size = SmallIconSize();
+        var highContrast = SystemParameters.HighContrast;
+        var ring = highContrast ? D.SystemColors.Window : TaskbarIsLight() ? D.Color.FromArgb(243, 243, 243) : D.Color.FromArgb(32, 32, 32);
+        var nextNormal = new D.Icon(brand, size);
+        var nextBusy = Badge(size, highContrast ? D.SystemColors.Highlight : D.Color.FromArgb(0xE0, 0x9B, 0x1A), ring);
+        var nextAttention = Badge(size, highContrast ? D.SystemColors.HotTrack : D.Color.FromArgb(0xD1, 0x34, 0x38), ring);
+        normal = nextNormal; busy = nextBusy; attention = nextAttention;
+        return [.. previous];
+    }
+
+    private static D.Size SmallIconSize()
+    {
+        try
+        {
+            uint dpi = Math.Max(96u, GetDpiForSystem());
+            int w = GetSystemMetricsForDpi(49 /* SM_CXSMICON */, dpi);
+            int h = GetSystemMetricsForDpi(50 /* SM_CYSMICON */, dpi);
+            if (w > 0 && h > 0) return new D.Size(w, h);
+        }
+        catch { }
+        return Forms.SystemInformation.SmallIconSize;
     }
 
     private static bool TaskbarIsLight()
@@ -41,13 +64,13 @@ internal sealed class TrayIcons : IDisposable
         catch (Exception ex) when (ex is System.Security.SecurityException or UnauthorizedAccessException or IOException) { return false; }
     }
 
-    private D.Icon Badge(D.Color dot, D.Color ring)
+    private D.Icon Badge(D.Size size, D.Color dot, D.Color ring)
     {
-        var size = Forms.SystemInformation.SmallIconSize; // follows the process DPI
         using var bitmap = new D.Bitmap(size.Width, size.Height, D.Imaging.PixelFormat.Format32bppArgb);
         using (var graphics = D.Graphics.FromImage(bitmap))
         {
             graphics.SmoothingMode = D.Drawing2D.SmoothingMode.AntiAlias;
+            graphics.PixelOffsetMode = D.Drawing2D.PixelOffsetMode.HighQuality;
             graphics.InterpolationMode = D.Drawing2D.InterpolationMode.HighQualityBicubic;
             using (var source = new D.Icon(brand, size)) graphics.DrawIcon(source, new D.Rectangle(D.Point.Empty, size));
             float diameter = size.Width * 0.5f;
@@ -61,5 +84,5 @@ internal sealed class TrayIcons : IDisposable
         finally { DestroyIcon(handle); }
     }
 
-    public void Dispose() { busy?.Dispose(); attention?.Dispose(); }
+    public void Dispose() { normal?.Dispose(); busy?.Dispose(); attention?.Dispose(); }
 }

@@ -141,4 +141,18 @@ public sealed class ProcessTests
         }
         finally { Directory.Delete(root, true); }
     }
+    [WindowsFact]
+    public async Task FailedPrepareDoesNotDeadlockPipeReaders()
+    {
+        var root = Temp();
+        try
+        {
+            var missingHost = new WindowsProcessHost(Path.Combine(root, "missing-console-host.exe"));
+            await Assert.ThrowsAsync<FileNotFoundException>(() => missingHost.PrepareAsync(Guid.NewGuid(), Spec(["--mode", "exit"], StopMode.ConsoleBreakThenTerminate), Path.Combine(root, "a"), _ => { }, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
+            var host = new WindowsProcessHost(ConsoleHost);
+            var invalidSpec = new LaunchSpec { Executable = Path.Combine(root, "missing.exe"), WorkingDirectory = root, StopMode = StopMode.TerminateJob };
+            await Assert.ThrowsAnyAsync<Exception>(() => host.PrepareAsync(Guid.NewGuid(), invalidSpec, Path.Combine(root, "b"), _ => { }, null, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5)));
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

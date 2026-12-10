@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 namespace Barback.Core;
 
@@ -24,20 +25,38 @@ public sealed class LogLineBuffer(int maxLines = LogLineBuffer.DefaultMaxLines, 
     /// <summary>The unfinished last line as it should be displayed, or null when there is none.</summary>
     public string? Partial { get { var text = Clean(pending.ToString()); return text.Length == 0 ? null : text; } }
 
+    private static readonly SearchValues<char> ControlChars = SearchValues.Create("\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u000A\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F");
+    private static readonly SearchValues<char> LineBreaks = SearchValues.Create("\r\n");
+
     public LogBufferDelta Append(string decoded)
     {
         var added = new List<string>(); int before = lines.Count;
-        foreach (var c in decoded)
+        var span = decoded.AsSpan();
+        int pos = 0;
+        while (pos < span.Length)
         {
             if (carriageReturn)
             {
                 carriageReturn = false;
-                if (c == '\n') { Complete(added); continue; }
+                if (span[pos] == '\n') { Complete(added); pos++; continue; }
                 pending.Clear(); // CR not followed by LF: the new text overwrites the line
             }
-            if (c == '\n') Complete(added);
-            else if (c == '\r') carriageReturn = true;
-            else { pending.Append(c); if (pending.Length >= MaxLineChars) CompleteChunk(added); }
+            int next = span[pos..].IndexOfAny(LineBreaks);
+            int chunkEnd = next < 0 ? span.Length : pos + next;
+            while (pos < chunkEnd)
+            {
+                int room = MaxLineChars - pending.Length;
+                int take = Math.Min(room, chunkEnd - pos);
+                pending.Append(span.Slice(pos, take));
+                pos += take;
+                if (pending.Length >= MaxLineChars) CompleteChunk(added);
+            }
+            if (next >= 0)
+            {
+                if (span[pos] == '\n') Complete(added);
+                else carriageReturn = true;
+                pos++;
+            }
         }
         return Finish(added, before);
     }
@@ -85,9 +104,7 @@ public sealed class LogLineBuffer(int maxLines = LogLineBuffer.DefaultMaxLines, 
     /// <summary>Strips CSI/OSC/two-byte escape sequences and C0 controls other than tab.</summary>
     public static string Clean(string text)
     {
-        bool needs = false;
-        foreach (var c in text) if (c < ' ' && c != '\t') { needs = true; break; }
-        if (!needs) return text;
+        if (text.AsSpan().IndexOfAny(ControlChars) < 0) return text;
         var sb = new StringBuilder(text.Length);
         for (int i = 0; i < text.Length;)
         {

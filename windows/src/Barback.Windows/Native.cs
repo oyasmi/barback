@@ -43,7 +43,6 @@ public static class Native
     [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static extern bool GetExitCodeProcess(KernelHandle process, out uint code);
     [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static extern bool GetProcessTimes(KernelHandle process, out long creation, out long exit, out long kernel, out long user);
     [DllImport("kernel32.dll", SetLastError = true)] public static extern KernelHandle OpenProcess(uint access, [MarshalAs(UnmanagedType.Bool)] bool inherit, int pid);
-    [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool CreatePipe(out nint read, out nint write, ref SecurityAttributes attributes, uint size);
     [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetHandleInformation(nint handle, uint mask, uint flags);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, ref SecurityAttributes attributes, uint creation, uint flags, nint template);
     [DllImport("kernel32.dll")] public static extern nint GetStdHandle(int id);
@@ -53,15 +52,64 @@ public static class Native
     [DllImport("kernel32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static extern bool QueryUnbiasedInterruptTime(out ulong value);
     [DllImport("kernel32.dll")] public static extern ulong GetTickCount64();
     [DllImport("kernel32.dll")] public static extern nint GetCurrentProcess();
+    [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetProcessInformation(nint process, int infoClass, ref ProcessPowerThrottlingState info, uint size);
+    [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool K32GetProcessMemoryInfo(KernelHandle process, out ProcessMemoryCounters counters, uint size);
+    [DllImport("user32.dll")][return: MarshalAs(UnmanagedType.Bool)] public static extern bool AllowSetForegroundWindow(int processId);
     [DllImport("advapi32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool OpenProcessToken(nint process, uint access, out KernelHandle token);
     [DllImport("userenv.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool CreateEnvironmentBlock(out nint block, KernelHandle token, [MarshalAs(UnmanagedType.Bool)] bool inherit);
     [DllImport("userenv.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyEnvironmentBlock(nint block);
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessPowerThrottlingState { public uint Version, ControlMask, StateMask; }
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemoryCounters
+    {
+        public uint Size, PageFaultCount;
+        public nuint PeakWorkingSetSize, WorkingSetSize, QuotaPeakPagedPoolUsage, QuotaPagedPoolUsage, QuotaPeakNonPagedPoolUsage, QuotaNonPagedPoolUsage, PagefileUsage, PeakPagefileUsage;
+    }
+
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafePipeHandle CreateNamedPipeW(string name, uint openMode, uint pipeMode, uint maxInstances, uint outputSize, uint inputSize, uint timeout, ref SecurityAttributes attributes);
+    [DllImport("kernel32.dll", EntryPoint = "CreateNamedPipeW", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateNamedPipeFileW(string name, uint openMode, uint pipeMode, uint maxInstances, uint outputSize, uint inputSize, uint timeout, ref SecurityAttributes attributes);
+
+    private static readonly Lazy<byte[]> CurrentUserPipeDacl = new(() =>
+    {
+        using var identity = WindowsIdentity.GetCurrent();
+        var sid = identity.User!.Value;
+        var acl = new RawSecurityDescriptor($"D:P(A;;GA;;;{sid})");
+        var bytes = new byte[acl.BinaryLength];
+        acl.GetBinaryForm(bytes, 0);
+        return bytes;
+    });
+
+    /// <summary>Toggles Windows EcoQoS (Efficiency Mode) for the current process. Best-effort: never fails on older builds.</summary>
+    public static void SetEfficiencyMode(bool enable)
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        const uint ExecutionSpeed = 0x1, IgnoreTimerResolution = 0x4;
+        var full = new ProcessPowerThrottlingState { Version = 1, ControlMask = ExecutionSpeed | IgnoreTimerResolution, StateMask = enable ? ExecutionSpeed | IgnoreTimerResolution : 0 };
+        if (SetProcessInformation(GetCurrentProcess(), 4, ref full, (uint)Marshal.SizeOf<ProcessPowerThrottlingState>())) return;
+        // Windows 10 builds before 22000 do not support IGNORE_TIMER_RESOLUTION; fall back to EXECUTION_SPEED only.
+        var basic = new ProcessPowerThrottlingState { Version = 1, ControlMask = ExecutionSpeed, StateMask = enable ? ExecutionSpeed : 0 };
+        _ = SetProcessInformation(GetCurrentProcess(), 4, ref basic, (uint)Marshal.SizeOf<ProcessPowerThrottlingState>());
+    }
+
+    /// <summary>Samples one process directly via Win32 without enumerating all processes on the machine.</summary>
+    public static bool TrySampleProcess(int pid, long expectedCreationTime, out TimeSpan totalCpu, out long workingSetBytes)
+    {
+        totalCpu = default; workingSetBytes = 0;
+        using var handle = OpenProcess(0x1000 /* PROCESS_QUERY_LIMITED_INFORMATION */, false, pid);
+        if (handle.IsInvalid) return false;
+        if (!GetProcessTimes(handle, out var creation, out _, out var kernel, out var user) || creation != expectedCreationTime) return false;
+        var counters = new ProcessMemoryCounters { Size = (uint)Marshal.SizeOf<ProcessMemoryCounters>() };
+        if (!K32GetProcessMemoryInfo(handle, out counters, counters.Size)) return false;
+        totalCpu = TimeSpan.FromTicks(kernel + user);
+        workingSetBytes = (long)counters.WorkingSetSize;
+        return true;
+    }
+
     public static NamedPipeServerStream LocalPipe(string name, PipeDirection direction)
     {
-        var sid = WindowsIdentity.GetCurrent().User!.Value;
-        var acl = new RawSecurityDescriptor($"D:P(A;;GA;;;{sid})"); var bytes = new byte[acl.BinaryLength]; acl.GetBinaryForm(bytes, 0);
+        var bytes = CurrentUserPipeDacl.Value;
         var descriptor = Marshal.AllocHGlobal(bytes.Length);
         try
         {
@@ -108,12 +156,29 @@ public static class Native
             finally { DestroyEnvironmentBlock(block); }
         }
     }
+    /// <summary>
+    /// Creates an output capture pipe whose read end supports overlapped async I/O (zero blocked threads, cancellable via
+    /// CancelIoEx) while the inheritable write end stays synchronous for ordinary child stdout/stderr writes.
+    /// </summary>
     public static (FileStream Read, SafeFileHandle Write) OutputPipe()
     {
-        var sa = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), Inherit = 1 }; Check(CreatePipe(out var r, out var w, ref sa, 0));
-        var read = new SafeFileHandle(r, true); var write = new SafeFileHandle(w, true);
-        try { Check(SetHandleInformation(r, 1, 0)); return (new FileStream(read, FileAccess.Read, 16384, false), write); }
-        catch { read.Dispose(); write.Dispose(); throw; }
+        var pipePath = @"\\.\pipe\barback-out-" + Guid.NewGuid().ToString("N");
+        var bytes = CurrentUserPipeDacl.Value;
+        var descriptor = Marshal.AllocHGlobal(bytes.Length);
+        SafeFileHandle? read = null, write = null;
+        try
+        {
+            Marshal.Copy(bytes, 0, descriptor, bytes.Length);
+            var saServer = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), Descriptor = descriptor, Inherit = 0 };
+            read = CreateNamedPipeFileW(pipePath, 1u | 0x40000000u | 0x00080000u /* INBOUND | OVERLAPPED | FIRST_INSTANCE */, 8u /* PIPE_REJECT_REMOTE_CLIENTS */, 1, 0, 65536, 0, ref saServer);
+            if (read.IsInvalid) { var error = Marshal.GetLastWin32Error(); read.Dispose(); throw new Win32Exception(error); }
+            var saClient = new SecurityAttributes { Length = Marshal.SizeOf<SecurityAttributes>(), Inherit = 1 };
+            write = CreateFileW(pipePath, 0x40000000u /* GENERIC_WRITE */, 0, ref saClient, 3 /* OPEN_EXISTING */, 0x00100080u /* SECURITY_SQOS_PRESENT | SECURITY_ANONYMOUS | FILE_ATTRIBUTE_NORMAL */, 0);
+            if (write.IsInvalid) { var error = Marshal.GetLastWin32Error(); write.Dispose(); throw new Win32Exception(error); }
+            return (new FileStream(read, FileAccess.Read, 16384, isAsync: true), write);
+        }
+        catch { read?.Dispose(); write?.Dispose(); throw; }
+        finally { Marshal.FreeHGlobal(descriptor); }
     }
     public static SafeFileHandle NullInput()
     {
@@ -145,15 +210,30 @@ public static class Native
     public static Task<uint> WaitExitAsync(KernelHandle process)
     {
         var tcs = new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
-        var wait = new ProcessWaitHandle(process.DangerousGetHandle());
-        RegisteredWaitHandle? registration = null;
-        registration = ThreadPool.RegisterWaitForSingleObject(wait, (_, _) =>
+        bool added = false;
+        process.DangerousAddRef(ref added);
+        try
         {
-            try { Check(GetExitCodeProcess(process, out var code)); tcs.TrySetResult(code); }
-            catch (Exception ex) { tcs.TrySetException(ex); }
-        }, null, Timeout.Infinite, true);
-        _ = tcs.Task.ContinueWith(_ => { registration.Unregister(null); wait.Dispose(); }, TaskScheduler.Default);
-        return tcs.Task;
+            var wait = new ProcessWaitHandle(process.DangerousGetHandle());
+            RegisteredWaitHandle? registration = null;
+            registration = ThreadPool.RegisterWaitForSingleObject(wait, (_, _) =>
+            {
+                try { Check(GetExitCodeProcess(process, out var code)); tcs.TrySetResult(code); }
+                catch (Exception ex) { tcs.TrySetException(ex); }
+            }, null, Timeout.Infinite, true);
+            _ = tcs.Task.ContinueWith(_ =>
+            {
+                registration.Unregister(null);
+                wait.Dispose();
+                if (added) process.DangerousRelease();
+            }, TaskScheduler.Default);
+            return tcs.Task;
+        }
+        catch
+        {
+            if (added) process.DangerousRelease();
+            throw;
+        }
     }
 }
 public sealed class WindowsClock : Barback.Core.IClock

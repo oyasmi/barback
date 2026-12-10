@@ -39,6 +39,7 @@ public sealed record Policy
 }
 public sealed record ProgramConfig
 {
+    private string? nameKey;
     public Guid Id { get; init; } = Guid.NewGuid();
     public string Name { get; init; } = "";
     public string Group { get; init; } = "";
@@ -49,7 +50,7 @@ public sealed record ProgramConfig
     public long Version { get; init; }
     public LaunchSpec Launch { get; init; } = new();
     public Policy Policy { get; init; } = new();
-    public string NameKey => Name.Trim().Normalize().ToUpperInvariant();
+    public string NameKey => nameKey ??= Name.Trim().Normalize().ToUpperInvariant();
 }
 public sealed record RuntimeState
 {
@@ -120,6 +121,8 @@ public interface IStore : IAsyncDisposable
     Task<bool> RecoverAsync();
     Task MarkCleanAsync();
     Task MaintainAsync() => Task.CompletedTask;
+    /// <summary>Runs with <c>Ended == null</c>, never truncated by history row limits.</summary>
+    async Task<IReadOnlyList<RunRecord>> UnfinishedRunsAsync() => (await RunsAsync().ConfigureAwait(false)).Where(r => r.Ended is null).ToArray();
     /// <summary>Whether any run record is still open; stores override this with a direct query.</summary>
-    async Task<bool> HasUnfinishedRunsAsync() => (await RunsAsync().ConfigureAwait(false)).Any(r => r.Ended is null);
+    async Task<bool> HasUnfinishedRunsAsync() => (await UnfinishedRunsAsync().ConfigureAwait(false)).Count > 0;
 }

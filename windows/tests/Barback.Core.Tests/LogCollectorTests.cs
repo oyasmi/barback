@@ -125,6 +125,23 @@ public class LogCollectorTests
         finally { Directory.Delete(root, true); }
     }
 
+    [Fact]
+    public async Task SmallWriteFlushesImmediatelySoReaderSeesQuietServiceOutput()
+    {
+        var root = TempDir();
+        try
+        {
+            var file = Path.Combine(root, "stdout.log");
+            var input = new GatedStream();
+            await using var collector = new LogCollector(input, file, 1024 * 1024, 1, _ => { });
+            var banner = System.Text.Encoding.UTF8.GetBytes("Listening on http://127.0.0.1:3000\n");
+            await input.PushAsync(banner);
+            await WaitAsync(() => new FileInfo(file).Length == banner.Length);
+            input.Complete();
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
     private static string TempDir()
     {
         var root = Path.Combine(Path.GetTempPath(), "barback-log-" + Guid.NewGuid());

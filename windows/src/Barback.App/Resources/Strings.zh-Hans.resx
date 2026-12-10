@@ -973,4 +973,66 @@ CPU {1} · 内存 {2} MiB</value>
   <data name="SearchLocation" xml:space="preserve">
     <value>{0} · 第 {1} 个字符</value>
   </data>
+  <data name="StopWaitSeconds" xml:space="preserve">
+    <value>停止宽限期（秒）</value>
+  </data>
+  <data name="StartRetries" xml:space="preserve">
+    <value>启动重试次数</value>
+  </data>
+  <data name="Backoff" xml:space="preserve">
+    <value>退避间隔</value>
+  </data>
+  <data name="Storm" xml:space="preserve">
+    <value>崩溃风暴保护</value>
+  </data>
+  <data name="EventBackupFailed" xml:space="preserve">
+    <value>配置备份失败</value>
+  </data>
+  <data name="TerminateJobConfirm" xml:space="preserve">
+    <value>立即终止 Job 不会发送优雅停止信号，可能导致文件写入不完整。确认保存该停止方式吗？</value>
+  </data>
+  <data name="SavedMetadata" xml:space="preserve">
+    <value>已保存修改。</value>
+  </data>
+  <data name="RestartNow" xml:space="preserve">
+    <value>立即重启</value>
+  </data>
+  <data name="Preview" xml:space="preserve">
+    <value>预览</value>
+  </data>
+  <data name="ImportEmpty" xml:space="preserve">
+    <value>未在输入中找到任何 [program:x] 配置节。</value>
+  </data>
+  <data name="ImportOpenFile" xml:space="preserve">
+    <value>打开文件…</value>
+  </data>
+  <data name="SearchingDisk" xml:space="preserve">
+    <value>正在搜索日志文件…</value>
+  </data>
+  <data name="SearchPrevious" xml:space="preserve">
+    <value>上一处匹配</value>
+  </data>
+  <data name="SearchNoMatches" xml:space="preserve">
+    <value>日志文件中未找到匹配项。</value>
+  </data>
+  <data name="OperationSucceeded" xml:space="preserve">
+    <value>已完成。</value>
+  </data>
+  <data name="ExitConfirmDetails" xml:space="preserve">
+    <value>退出 Barback 将停止 {0} 个服务和 {1} 个命令：
+
+{2}</value>
+  </data>
+  <data name="DeleteStopFailed" xml:space="preserve">
+    <value>程序未能确认停止清理完成，请先重试清理后再删除。</value>
+  </data>
+  <data name="OutputStream" xml:space="preserve">
+    <value>输出流</value>
+  </data>
+  <data name="BackupFile" xml:space="preserve">
+    <value>配置备份文件</value>
+  </data>
+  <data name="NotificationStatusError" xml:space="preserve">
+    <value>桌面通知不可用：{0}</value>
+  </data>
 </root>

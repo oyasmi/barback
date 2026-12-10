@@ -7,33 +7,40 @@ try
 {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
     using var pipe = new NamedPipeClientStream(".", args[0], PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-    await pipe.ConnectAsync(deadline.Token);
+    await pipe.ConnectAsync(deadline.Token).ConfigureAwait(false);
     Native.Check(Native.GetNamedPipeServerProcessId(pipe.SafePipeHandle, out var peer)); if (peer != owner) return 3;
-    var protocol = new HostProtocol(pipe); var launch = await protocol.ReadAsync(deadline.Token);
+    var protocol = new HostProtocol(pipe); var launch = await protocol.ReadAsync(deadline.Token).ConfigureAwait(false);
     if (launch.Type != "Launch" || launch.Launch is null || launch.Environment is null) return 4;
     var s = launch.Launch; var (exe, command) = WindowsCommandLine.Build(s, Environment.SystemDirectory);
     nint input = Native.GetStdHandle(-10), output = Native.GetStdHandle(-11), error = Native.GetStdHandle(-12);
     Native.Check(Native.SetHandleInformation(input, 1, 1)); Native.Check(Native.SetHandleInformation(output, 1, 1)); Native.Check(Native.SetHandleInformation(error, 1, 1));
     var target = Native.Create(exe, command, s.WorkingDirectory, launch.Environment, null, input, output, error, Native.NewGroup);
-    using var process = target.Process; using var thread = target.Thread;
-    await protocol.SendAsync(new("Ready", Pid: target.Pid, CreationTime: Native.CreationTime(process)), deadline.Token);
-    // Waiting for Resume has no deadline: the app may be busy persisting identity. It closes the pipe (EOF) to abandon the run,
-    // and a crashed app takes the whole Job, host included, with it.
-    var resume = await protocol.ReadAsync(CancellationToken.None); if (resume.Type != "Resume") return 5;
-    if (Native.ResumeThread(thread) == uint.MaxValue) return 6;
+    using var process = target.Process;
+    try
+    {
+        await protocol.SendAsync(new("Ready", Pid: target.Pid, CreationTime: Native.CreationTime(process)), deadline.Token).ConfigureAwait(false);
+        // Waiting for Resume has no deadline: the app may be busy persisting identity. It closes the pipe (EOF) to abandon the run,
+        // and a crashed app takes the whole Job, host included, with it.
+        var resume = await protocol.ReadAsync(CancellationToken.None).ConfigureAwait(false); if (resume.Type != "Resume") return 5;
+        if (Native.ResumeThread(target.Thread) == uint.MaxValue) return 6;
+    }
+    finally { target.Thread.Dispose(); } // never retain the primary thread handle for the target's lifetime
+    // Throttle only this idle relay host after the target has been spawned so the target itself runs at normal QoS.
+    Native.SetEfficiencyMode(true);
     using var reading = new CancellationTokenSource();
     var exited = Native.WaitExitAsync(process);
     var next = protocol.ReadAsync(reading.Token);
     while (true)
     {
-        if (await Task.WhenAny(exited, next) == exited)
+        if (await Task.WhenAny(exited, next).ConfigureAwait(false) == exited)
         {
-            await protocol.SendAsync(new("Exited", ExitCode: await exited), CancellationToken.None); reading.Cancel();
-            try { await next; } catch (OperationCanceledException) { }
+            await protocol.SendAsync(new("Exited", ExitCode: await exited.ConfigureAwait(false)), CancellationToken.None).ConfigureAwait(false); reading.Cancel();
+            try { await next.ConfigureAwait(false); } catch (OperationCanceledException) { }
             return 0;
         }
-        var message = await next; if (message.Type != "Break") return 7;
-        Native.Check(Native.GenerateConsoleCtrlEvent(1, (uint)target.Pid));
+        var message = await next.ConfigureAwait(false); if (message.Type != "Break") return 7;
+        // If the target exited or detached concurrently, ignore the Ctrl+Break error and keep waiting for the exit handle.
+        _ = Native.GenerateConsoleCtrlEvent(1, (uint)target.Pid);
         next = protocol.ReadAsync(reading.Token);
     }
 }

@@ -36,9 +36,9 @@ public static class Dialog
         var window = new Window
         {
             Title = "Barback", SizeToContent = SizeToContent.WidthAndHeight, ResizeMode = ResizeMode.NoResize,
-            MinWidth = 380, MaxWidth = 560, ShowInTaskbar = owner is null,
+            MinWidth = 380, MaxWidth = 560, MaxHeight = Math.Max(320, SystemParameters.WorkArea.Height * 0.8), ShowInTaskbar = owner is null,
             WindowStartupLocation = owner is null ? WindowStartupLocation.CenterScreen : WindowStartupLocation.CenterOwner,
-            FontFamily = new System.Windows.Media.FontFamily("Segoe UI"), FontSize = 14
+            FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"), FontSize = 14
         };
         if (owner is not null) window.Owner = owner;
         window.SetResourceReference(Window.BackgroundProperty, "SurfaceBrush");
@@ -55,10 +55,12 @@ public static class Dialog
         var root = new Grid { Margin = new(24, 22, 24, 18) };
         root.RowDefinitions.Add(new()); root.RowDefinitions.Add(new() { Height = GridLength.Auto });
         var body = new DockPanel();
-        var icon = new TextBlock { Text = glyph, Style = (Style)Application.Current!.FindResource("Symbol"), FontSize = 22, Margin = new(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Top };
+        var icon = new TextBlock { Text = glyph, Style = (Style)Application.Current!.FindResource("Symbol"), FontSize = 22, Margin = new(0, 0, 14, 0), VerticalAlignment = VerticalAlignment.Top, Focusable = false, IsHitTestVisible = false };
         icon.SetResourceReference(TextBlock.ForegroundProperty, brush);
         DockPanel.SetDock(icon, Dock.Left); body.Children.Add(icon);
-        body.Children.Add(new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, MaxWidth = 460, LineHeight = 20 });
+        var textScroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = Math.Max(200, SystemParameters.WorkArea.Height * 0.55) };
+        textScroll.Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap, MaxWidth = 460, LineHeight = 20 };
+        body.Children.Add(textScroll);
         root.Children.Add(body);
 
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new(0, 22, 0, 0) };
@@ -68,12 +70,8 @@ public static class Dialog
         {
             int index = i; var choice = choices[i];
             var button = new Button { Content = Text.Get(choice.Key), MinWidth = 96, Margin = new(8, 0, 0, 0), IsCancel = i == cancelIndex, IsDefault = i == defaultIndex };
-            button.Style = (Style)Application.Current.FindResource(choice.Primary ? "AccentButton" : "WorkbenchButton");
-            if (choice.Primary && tone == DialogTone.Danger)
-            {
-                button.SetResourceReference(Control.BackgroundProperty, "DangerBrush");
-                button.SetResourceReference(Control.ForegroundProperty, "AccentForegroundBrush");
-            }
+            var styleKey = choice.Primary ? (tone == DialogTone.Danger ? "DangerButton" : "AccentButton") : "WorkbenchButton";
+            button.Style = (Style)Application.Current.FindResource(styleKey);
             button.Click += (_, _) => { result = index; window.Close(); };
             actions.Children.Add(button); buttons.Add(button);
         }

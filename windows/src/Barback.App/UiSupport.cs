@@ -41,6 +41,8 @@ public sealed class ProgramRow(ProgramSnapshot snapshot, Func<Guid, Task> primar
     public Guid Id => Snapshot.Config.Id;
     public string Name => Snapshot.Config.Name;
     public string Group => string.IsNullOrWhiteSpace(Snapshot.Config.Group) ? Text.Get("Ungrouped") : Snapshot.Config.Group;
+    /// <summary>Places ungrouped items consistently after named groups regardless of locale.</summary>
+    public string GroupSortKey => string.IsNullOrWhiteSpace(Snapshot.Config.Group) ? "\uFFFF" : Snapshot.Config.Group;
     public string Kind => Text.Get(Snapshot.Config.Kind == ProgramKind.Service ? "ServiceKind" : "OneshotKind");
     public string Status => !Snapshot.Config.Enabled && !Snapshot.Runtime.Active && Snapshot.Runtime.Phase != Phase.Backoff ? Text.Get("Disabled")
         : Snapshot.Runtime.CleanupFailed ? Text.Get("CleanupFailed") : Snapshot.Runtime.Cleaning ? Text.Get("CleaningChildren")
@@ -56,18 +58,31 @@ public sealed class ProgramRow(ProgramSnapshot snapshot, Func<Guid, Task> primar
     public string ActionName => ActionLabel + " · " + Name;
     public string MoreName => Text.Get("MoreActions") + " · " + Name;
     public bool CanAct => ProgramActionPolicy.Primary(Snapshot).Signal is not null;
+    public Visibility ActionVisibility => !Snapshot.Config.Enabled && !Snapshot.Runtime.Active && Snapshot.Runtime.Phase != Phase.Backoff ? Visibility.Collapsed : Visibility.Visible;
     public bool Pending => ProgramActionPolicy.HasPendingConfiguration(Snapshot);
     public AsyncCommand PrimaryCommand { get; } = new(_ => primary(snapshot.Config.Id), _ => true, error);
     public AsyncCommand MoreCommand { get; } = new(_ => more(snapshot.Config.Id), error: error);
-    public void Update(ProgramSnapshot value, ClockReading clock)
+    private static string FormatDetail(ProgramSnapshot value, ClockReading clock)
     {
-        Snapshot = value;
         var state = value.Runtime;
-        Detail = state.Error ?? (state.Phase == Phase.Backoff ? Text.Format("RetryIn", Math.Max(0, (int)Math.Ceiling(state.Deadline - clock.Active)), state.StartupFailures)
+        return state.Error ?? (state.Phase == Phase.Backoff ? Text.Format("RetryIn", Math.Max(0, (int)Math.Ceiling(state.Deadline - clock.Active)), state.StartupFailures)
             : state.Phase == Phase.Stopping ? Text.Format("StoppingIn", double.IsFinite(state.Deadline) ? Math.Max(0, (int)Math.Ceiling(state.Deadline - clock.Elapsed)) : 0)
             : state.Active ? Text.Format("RunningFor", Duration(clock.Elapsed - state.StartedElapsed))
             : value.KindLabel() + " · " + (state.ExitCode is uint code ? Text.Format("LastExitCode", code) : Text.Get("ManualRun")));
+    }
+    public void Update(ProgramSnapshot value, ClockReading clock)
+    {
+        Snapshot = value;
+        Detail = FormatDetail(value, clock);
         Changed(""); PrimaryCommand.Refresh(); MoreCommand.Refresh();
+    }
+    /// <summary>Lightweight timer-tick update: only notifies <see cref="Detail"/> when its rendered string actually changed.</summary>
+    public void UpdateClock(ClockReading clock)
+    {
+        var next = FormatDetail(Snapshot, clock);
+        if (next == Detail) return;
+        Detail = next;
+        Changed(nameof(Detail));
     }
     public void RefreshTheme() => Changed(nameof(Color));
     public static string Duration(double seconds)

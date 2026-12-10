@@ -6,8 +6,8 @@ namespace Barback.Windows;
 
 public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQuota = null) : IProcessHost
 {
-    private Dictionary<string, string> baseline = Native.UserEnvironment();
-    private EnvironmentEntry[] applicationEnvironment = [];
+    private volatile Dictionary<string, string> baseline = Native.UserEnvironment();
+    private volatile EnvironmentEntry[] applicationEnvironment = [];
     public void SetApplicationEnvironment(EnvironmentEntry[] entries) => applicationEnvironment = entries;
     public void RefreshEnvironment() => baseline = Native.UserEnvironment();
     /// <summary>Whole-boot tolerance for coarse clocks; a process created before this window cannot survive a reboot.</summary>
@@ -36,6 +36,7 @@ public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQ
         var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables()) environment[(string)entry.Key] = (string?)entry.Value ?? "";
         environment.Remove("DOTNET_STARTUP_HOOKS"); // never inject code into the supervision host
+        environment["DOTNET_EnableDiagnostics"] = "0"; // avoid an extra CLR EventPipe thread & pipe per managed service
         return environment;
     }
     public void EnsureCanLaunch()
@@ -49,6 +50,7 @@ public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQ
         var job = Native.NewJob(); var collectors = new List<LogCollector>(); KernelHandle? process = null, thread = null, target = null; NamedPipeServerStream? pipe = null;
         (FileStream? Read, Microsoft.Win32.SafeHandles.SafeFileHandle? Write) stdout = default, stderr = default;
         Microsoft.Win32.SafeHandles.SafeFileHandle? input = null;
+        void CloseChildStdHandles() { input?.Dispose(); input = null; stdout.Write?.Dispose(); stdout.Write = null; stderr.Write?.Dispose(); stderr.Write = null; }
         try
         {
             var (outputRead, outputWrite) = Native.OutputPipe(); stdout = (outputRead, outputWrite);
@@ -71,12 +73,13 @@ public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQ
             // The target's merged environment travels in the Launch message instead.
             var host = Native.Create(consoleHostPath, hostCommand, launch.WorkingDirectory, HostEnvironment(), job, input.DangerousGetHandle(), outputWrite.DangerousGetHandle(), errorWrite.DangerousGetHandle(), Native.NewConsole);
             process = host.Process; thread = host.Thread;
+            CloseChildStdHandles(); // host now owns its inherited copies; close parent ends early so any later failure EOFs cleanly
             if (Native.ResumeThread(thread) == uint.MaxValue) throw new Win32Exception(); thread.Dispose(); thread = null;
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token); deadline.CancelAfter(TimeSpan.FromSeconds(10));
-            await pipe.WaitForConnectionAsync(deadline.Token);
+            await pipe.WaitForConnectionAsync(deadline.Token).ConfigureAwait(false);
             Native.Check(Native.GetNamedPipeClientProcessId(pipe.SafePipeHandle, out var peer)); if (peer != host.Pid) throw new InvalidDataException("Unexpected host peer.");
-            var protocol = new HostProtocol(pipe); await protocol.SendAsync(new("Launch", Launch: launch, Environment: env), deadline.Token);
-            var ready = await protocol.ReadAsync(deadline.Token);
+            var protocol = new HostProtocol(pipe); await protocol.SendAsync(new("Launch", Launch: launch, Environment: env), deadline.Token).ConfigureAwait(false);
+            var ready = await protocol.ReadAsync(deadline.Token).ConfigureAwait(false);
             if (ready.Type != "Ready" || ready.Pid is null || ready.CreationTime is null) throw new InvalidDataException("Host launch handshake failed.");
             target = Native.OpenProcess(0x101000, false, ready.Pid.Value);
             if (target.IsInvalid || Native.CreationTime(target) != ready.CreationTime.Value) { target.Dispose(); throw new InvalidDataException("Target identity could not be verified."); }
@@ -84,10 +87,14 @@ public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQ
         }
         catch
         {
+            // Close parent write ends BEFORE disposing collectors so pipe readers always see EOF immediately.
+            CloseChildStdHandles();
             Native.TerminateJobObject(job, 0xC000013A); thread?.Dispose(); target?.Dispose(); process?.Dispose(); pipe?.Dispose(); job.Dispose();
-            stdout.Read?.Dispose(); stderr.Read?.Dispose(); foreach (var collector in collectors) await collector.DisposeAsync(); throw;
+            foreach (var collector in collectors) await collector.DisposeAsync().ConfigureAwait(false);
+            if (collectors.Count == 0) { stdout.Read?.Dispose(); stderr.Read?.Dispose(); }
+            throw;
         }
-        finally { input?.Dispose(); stdout.Write?.Dispose(); stderr.Write?.Dispose(); }
+        finally { CloseChildStdHandles(); }
     }
     private sealed class WindowsRun : IProcessRun
     {
@@ -101,6 +108,7 @@ public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQ
         private readonly TaskCompletionSource<uint> completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
         private readonly Task<uint> processExit;
         private Task? observe;
+        private int terminating;
         private int disposed;
         public Guid Id { get; }
         public int Pid { get; }
@@ -113,39 +121,74 @@ public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQ
         }
         public async Task ActivateAsync(CancellationToken token)
         {
-            if (protocol is null) { if (thread is null || Native.ResumeThread(thread) == uint.MaxValue) throw new Win32Exception(); thread.Dispose(); thread = null; }
-            else await protocol.SendAsync(new("Resume"), token);
+            if (protocol is null)
+            {
+                if (thread is null) throw new InvalidOperationException("Run was already activated.");
+                if (Native.ResumeThread(thread) == uint.MaxValue) throw new Win32Exception();
+                thread.Dispose(); thread = null;
+            }
+            else await protocol.SendAsync(new("Resume"), token).ConfigureAwait(false);
             observe = ObserveAsync();
         }
         private async Task ObserveAsync()
         {
             try
             {
-                if (protocol is null) { completion.TrySetResult(await processExit); return; }
-                var message = await protocol.ReadAsync(lifetime.Token);
+                if (protocol is null) { completion.TrySetResult(await processExit.ConfigureAwait(false)); return; }
+                var message = await protocol.ReadAsync(lifetime.Token).ConfigureAwait(false);
                 if (message.Type != "Exited" || message.ExitCode is null) throw new InvalidDataException("Host exited without valid result.");
-                var actual = await processExit;
+                var actual = await processExit.ConfigureAwait(false);
                 if (actual != message.ExitCode.Value) throw new InvalidDataException("Host exit identity mismatch.");
                 completion.TrySetResult(actual);
             }
-            catch (Exception ex) { completion.TrySetException(ex); }
+            catch (Exception ex)
+            {
+                // CleanAsync terminates the whole Job (including ConsoleHost); report the real process exit code instead of faulting as HostFailed.
+                if (Volatile.Read(ref terminating) != 0)
+                {
+                    try { completion.TrySetResult(await processExit.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false)); return; }
+                    catch { /* fall through to fault if target itself never terminated */ }
+                }
+                completion.TrySetException(ex);
+            }
         }
         public Task RequestBreakAsync(CancellationToken token) => protocol?.SendAsync(new("Break"), token) ?? Task.CompletedTask;
         public async Task<bool> CleanAsync(CancellationToken token)
         {
+            Volatile.Write(ref terminating, 1);
             Native.Check(Native.TerminateJobObject(job, 0xC000013A));
             var deadline = Stopwatch.GetTimestamp() + 5 * Stopwatch.Frequency;
-            do { if (Native.ActiveProcesses(job) == 0) { completion.TrySetResult(await processExit); return true; } await Task.Delay(25, token); } while (Stopwatch.GetTimestamp() < deadline);
+            do
+            {
+                if (Native.ActiveProcesses(job) == 0)
+                {
+                    completion.TrySetResult(await processExit.ConfigureAwait(false));
+                    return true;
+                }
+                await Task.Delay(25, token).ConfigureAwait(false);
+            }
+            while (Stopwatch.GetTimestamp() < deadline);
             return false;
         }
         public async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref disposed, 1) != 0) return;
-            lifetime.Cancel(); job.Dispose(); thread?.Dispose(); pipe?.Dispose();
-            if (observe is not null) await observe;
-            await processExit; process.Dispose();
-            if (host is not null) { await Native.WaitExitAsync(host); host.Dispose(); }
-            foreach (var collector in collectors) await collector.DisposeAsync(); lifetime.Dispose();
+            Volatile.Write(ref terminating, 1);
+            lifetime.Cancel();
+            try
+            {
+                job.Dispose(); thread?.Dispose(); pipe?.Dispose();
+                if (observe is not null) { try { await observe.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch { } }
+                try { await processExit.WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch { }
+                if (host is not null) { try { await Native.WaitExitAsync(host).WaitAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false); } catch { } }
+            }
+            finally
+            {
+                process.Dispose();
+                host?.Dispose();
+                foreach (var collector in collectors) { try { await collector.DisposeAsync().ConfigureAwait(false); } catch { } }
+                lifetime.Dispose();
+            }
         }
     }
 }

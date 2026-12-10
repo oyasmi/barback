@@ -973,4 +973,66 @@ Active processes will stop. Configuration, execution history, and application-ow
   <data name="SearchLocation" xml:space="preserve">
     <value>{0} · character {1}</value>
   </data>
+  <data name="StopWaitSeconds" xml:space="preserve">
+    <value>Stop grace period (seconds)</value>
+  </data>
+  <data name="StartRetries" xml:space="preserve">
+    <value>Start retries</value>
+  </data>
+  <data name="Backoff" xml:space="preserve">
+    <value>Backoff</value>
+  </data>
+  <data name="Storm" xml:space="preserve">
+    <value>Crash storm protection</value>
+  </data>
+  <data name="EventBackupFailed" xml:space="preserve">
+    <value>Backup failed</value>
+  </data>
+  <data name="TerminateJobConfirm" xml:space="preserve">
+    <value>Immediate Job termination does not send a graceful stop signal and may leave files partially written. Save this stop mode?</value>
+  </data>
+  <data name="SavedMetadata" xml:space="preserve">
+    <value>Changes saved.</value>
+  </data>
+  <data name="RestartNow" xml:space="preserve">
+    <value>Restart now</value>
+  </data>
+  <data name="Preview" xml:space="preserve">
+    <value>Preview</value>
+  </data>
+  <data name="ImportEmpty" xml:space="preserve">
+    <value>No [program:x] sections were found in the input.</value>
+  </data>
+  <data name="ImportOpenFile" xml:space="preserve">
+    <value>Open file...</value>
+  </data>
+  <data name="SearchingDisk" xml:space="preserve">
+    <value>Searching log files...</value>
+  </data>
+  <data name="SearchPrevious" xml:space="preserve">
+    <value>Previous match</value>
+  </data>
+  <data name="SearchNoMatches" xml:space="preserve">
+    <value>No matches found in log files.</value>
+  </data>
+  <data name="OperationSucceeded" xml:space="preserve">
+    <value>Done.</value>
+  </data>
+  <data name="ExitConfirmDetails" xml:space="preserve">
+    <value>Exiting Barback will stop {0} service(s) and {1} command(s):
+
+{2}</value>
+  </data>
+  <data name="DeleteStopFailed" xml:space="preserve">
+    <value>The program did not stop cleanly; retry cleanup before deleting.</value>
+  </data>
+  <data name="OutputStream" xml:space="preserve">
+    <value>Output stream</value>
+  </data>
+  <data name="BackupFile" xml:space="preserve">
+    <value>Configuration backup file</value>
+  </data>
+  <data name="NotificationStatusError" xml:space="preserve">
+    <value>Notifications unavailable: {0}</value>
+  </data>
 </root>

@@ -20,7 +20,18 @@ public sealed class LogQuota(long limit, long initialBytes = 0, Func<long>? tick
             if (Interlocked.CompareExchange(ref used, before + bytes, before) == before) return true;
         }
     }
-    public void Release(long bytes) { Interlocked.Add(ref used, -bytes); }
+    public void Release(long bytes)
+    {
+        if (bytes <= 0) return;
+        while (true)
+        {
+            var before = Interlocked.Read(ref used);
+            var after = Math.Max(0, before - bytes);
+            if (Interlocked.CompareExchange(ref used, after, before) == before) return;
+        }
+    }
+    /// <summary>Resets tracked usage after an authoritative directory scan, correcting drift from external edits or I/O errors.</summary>
+    public void Reconcile(long actualBytes) => Interlocked.Exchange(ref used, Math.Max(0, actualBytes));
     public void ReportPressure()
     {
         var now = tick(); var last = Interlocked.Read(ref lastPressure);

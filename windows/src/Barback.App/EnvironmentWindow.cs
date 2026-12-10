@@ -1,5 +1,6 @@
 using System.ComponentModel;
-using System.Text.Json;
+using System.Security.Cryptography;
+using System.Text;
 using Barback.Core;
 using Barback.Storage;
 using Barback.Windows;
@@ -7,21 +8,34 @@ namespace Barback.App;
 
 public sealed class EnvironmentWindow : Window
 {
-    private readonly TextBox draft = new() { AcceptsReturn = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new(12) };
-    private readonly StackPanel secretPanel = new() { Margin = new(12) };
+    private readonly TextBox draft = new() { AcceptsReturn = true, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, Margin = new(16, 12, 16, 12) };
+    private readonly StackPanel secretPanel = new() { Margin = new(16, 4, 16, 4) };
     private readonly List<(WrapPanel Row, TextBox Key, PasswordBox Value, CheckBox Remove)> secretRows = [];
     private readonly HashSet<PasswordBox> unresolvedSecrets = [];
-    private readonly TextBlock error = new() { Margin = new(12), TextWrapping = TextWrapping.Wrap };
+    private readonly TextBlock error = new() { Margin = new(16, 4, 16, 8), TextWrapping = TextWrapping.Wrap };
     private readonly SqliteStore store;
     private readonly WindowsProcessHost host;
     private string baseline = "";
     private bool loaded, busy, allowClose;
     public EnvironmentWindow(SqliteStore store, WindowsProcessHost host)
     {
-        this.store = store; this.host = host; Title = Text.Get("Environment"); Width = 720; Height = 620; WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var root = new DockPanel(); Content = root; var controls = new WrapPanel(); DockPanel.SetDock(controls, Dock.Bottom); root.Children.Add(controls);
-        controls.Children.Add(MainWindow.Button("Save", SaveAsync)); controls.Children.Add(MainWindow.Button("AddSecret", () => { Secret(new("", "", true)); return Task.CompletedTask; }));
-        DockPanel.SetDock(error, Dock.Bottom); root.Children.Add(error); DockPanel.SetDock(secretPanel, Dock.Bottom); root.Children.Add(secretPanel); root.Children.Add(draft);
+        this.store = store; this.host = host; Title = Text.Get("Environment"); Width = 720; Height = 620; MinWidth = 520; MinHeight = 420; WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 14;
+        SetResourceReference(BackgroundProperty, "SurfaceBrush"); SetResourceReference(ForegroundProperty, "PrimaryTextBrush");
+        draft.Style = (Style)FindResource("WorkbenchInput");
+        var root = new DockPanel(); Content = root;
+        var controls = new WrapPanel { Margin = new(16, 8, 16, 16), HorizontalAlignment = HorizontalAlignment.Right }; DockPanel.SetDock(controls, Dock.Bottom); root.Children.Add(controls);
+        var addSecret = MainWindow.Button("AddSecret", () => { Secret(new("", "", true)); return Task.CompletedTask; });
+        var close = MainWindow.Button("Cancel", () => { Close(); return Task.CompletedTask; });
+        var save = MainWindow.Button("Save", SaveAsync); save.Style = (Style)FindResource("AccentButton");
+        controls.Children.Add(addSecret); controls.Children.Add(close); controls.Children.Add(save);
+        error.SetValue(System.Windows.Automation.AutomationProperties.LiveSettingProperty, System.Windows.Automation.AutomationLiveSetting.Polite);
+        DockPanel.SetDock(error, Dock.Bottom); root.Children.Add(error);
+        var secretScroll = new ScrollViewer { Content = secretPanel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = 200 };
+        DockPanel.SetDock(secretScroll, Dock.Bottom); root.Children.Add(secretScroll);
+        var hint = new TextBlock { Text = Text.Get("EnvironmentSyntax"), Style = (Style)FindResource("Caption"), Margin = new(16, 16, 16, 0) };
+        DockPanel.SetDock(hint, Dock.Top); root.Children.Add(hint);
+        root.Children.Add(draft);
         draft.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Environment"));
         Loaded += async (_, _) => await MainWindow.RunGuardedAsync(async () =>
         {
@@ -36,12 +50,13 @@ public sealed class EnvironmentWindow : Window
     }
     private void Secret(EnvironmentEntry entry)
     {
-        var row = new WrapPanel();
-        var key = new TextBox { Text = entry.Key, Width = 180 };
-        var password = new PasswordBox { Password = entry.Value ?? "", Width = 240, Margin = new(8) };
+        var row = new WrapPanel { Margin = new(0, 4, 0, 4) };
+        var key = new TextBox { Text = entry.Key, Width = 180, Style = (Style)FindResource("WorkbenchInput") };
+        var password = new PasswordBox { Password = entry.Value ?? "", Width = 220, Margin = new(8, 0, 8, 0), Padding = new(8, 6, 8, 6) };
         var remove = new CheckBox { Content = Text.Get("RemoveVariable"), IsChecked = entry.Remove, VerticalAlignment = VerticalAlignment.Center };
-        var hint = new TextBlock { Text = Text.Get("NeedsReentry"), VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 8, 0), Foreground = (System.Windows.Media.Brush)Application.Current.FindResource("DangerBrush") };
-        var delete = new Button { Content = Text.Get("RemoveRow"), Margin = new(8, 0, 0, 0), Padding = new(8, 2, 8, 2) };
+        var hint = new TextBlock { Text = Text.Get("NeedsReentry"), VerticalAlignment = VerticalAlignment.Center, Margin = new(8, 0, 8, 0) };
+        hint.SetResourceReference(TextBlock.ForegroundProperty, "DangerBrush");
+        var delete = new Button { Content = Text.Get("RemoveRow"), Style = (Style)FindResource("WorkbenchButton"), Margin = new(8, 0, 0, 0) };
         key.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("VariableName"));
         password.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Secrets"));
         row.Children.Add(key); row.Children.Add(password); row.Children.Add(remove); row.Children.Add(hint); row.Children.Add(delete);
@@ -54,7 +69,19 @@ public sealed class EnvironmentWindow : Window
             secretRows.RemoveAll(r => r.Row == row);
         };
     }
-    private string Fingerprint() => JsonSerializer.Serialize(new { raw = draft.Text, secrets = secretRows.Select(r => new { key = r.Key.Text, value = r.Value.Password, remove = r.Remove.IsChecked, needsInput = unresolvedSecrets.Contains(r.Value) }) });
+    private string Fingerprint()
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        void Feed(string value) { var bytes = Encoding.UTF8.GetBytes(value); hash.AppendData(BitConverter.GetBytes(bytes.Length)); hash.AppendData(bytes); }
+        Feed(draft.Text);
+        foreach (var r in secretRows)
+        {
+            Feed(r.Key.Text); Feed(r.Value.Password);
+            Feed(r.Remove.IsChecked == true ? "1" : "0");
+            Feed(unresolvedSecrets.Contains(r.Value) ? "1" : "0");
+        }
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
     private async Task SaveAsync()
     {
         if (busy || !loaded) return; busy = true;

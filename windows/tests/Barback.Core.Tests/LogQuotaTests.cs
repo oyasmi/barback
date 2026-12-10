@@ -45,4 +45,16 @@ public class LogQuotaTests
         Assert.Equal(0, quota.UsedBytes);
         Assert.True(quota.TryReserve(1, reportPressure: false));
     }
+
+    [Fact]
+    public void ReleaseClampsAtZeroAndReconcileResetsDrift()
+    {
+        var quota = new LogQuota(100, initialBytes: 25);
+        quota.Release(500);
+        Assert.Equal(0, quota.UsedBytes);
+        quota.Reconcile(42);
+        Assert.Equal(42, quota.UsedBytes);
+        quota.Reconcile(-10);
+        Assert.Equal(0, quota.UsedBytes);
+    }
 }
