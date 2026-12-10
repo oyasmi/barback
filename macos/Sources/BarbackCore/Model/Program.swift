@@ -227,9 +227,14 @@ public enum ProgramValidator {
     public static let namePattern = "^[A-Za-z0-9._-]{1,64}$"
 
     public static func validateName(_ name: String) -> Bool {
-        guard let regex = try? NSRegularExpression(pattern: namePattern) else { return false }
-        let range = NSRange(name.startIndex..<name.endIndex, in: name)
-        return regex.firstMatch(in: name, range: range) != nil
+        let bytes = name.utf8
+        guard (1...64).contains(bytes.count) else { return false }
+        return bytes.allSatisfy { byte in
+            (byte >= 0x41 && byte <= 0x5A) // A-Z
+                || (byte >= 0x61 && byte <= 0x7A) // a-z
+                || (byte >= 0x30 && byte <= 0x39) // 0-9
+                || byte == 0x2E || byte == 0x5F || byte == 0x2D // . _ -
+        }
     }
 
     /// Full validation. `existingNames` should exclude the program's own current name when
@@ -268,26 +273,26 @@ public enum ProgramValidator {
         if !program.logMergeStderr, let logStderrPath = program.logStderrPath, let error = validateLogPath(logStderrPath) {
             errors.append(error)
         }
-        if program.startSeconds < 0 { errors.append(.invalidNumber("startSeconds")) }
-        if program.startRetries < 0 { errors.append(.invalidNumber("startRetries")) }
-        if program.backoffBase <= 0 { errors.append(.invalidNumber("backoffBase")) }
-        if program.backoffMax < program.backoffBase { errors.append(.invalidNumber("backoffMax")) }
+        if program.startSeconds < 0 || program.startSeconds > 86_400 { errors.append(.invalidNumber("startSeconds")) }
+        if program.startRetries < 0 || program.startRetries > 1_000 { errors.append(.invalidNumber("startRetries")) }
+        if !program.backoffBase.isFinite || program.backoffBase <= 0 || program.backoffBase > 86_400 { errors.append(.invalidNumber("backoffBase")) }
+        if !program.backoffMax.isFinite || program.backoffMax < program.backoffBase || program.backoffMax > 86_400 { errors.append(.invalidNumber("backoffMax")) }
         // A `stormMaxRestarts` of 0 makes `isStorming` true (`count >= 0`) on the very first
         // unexpected exit — one FATAL and no more retries, no matter how generous
         // `startRetries` is. A `stormWindowSec` of 0 has the opposite effect: every restart
         // timestamp falls outside a zero-width window, so storm protection never fires at all
         // (ex-F40, both reachable by simply clearing an `IntField`).
-        if program.stormWindowSec < 1 { errors.append(.invalidNumber("stormWindowSec")) }
-        if program.stormMaxRestarts < 1 { errors.append(.invalidNumber("stormMaxRestarts")) }
-        if program.stopWaitSeconds < 0 { errors.append(.invalidNumber("stopWaitSeconds")) }
-        if program.timeoutSeconds < 0 { errors.append(.invalidNumber("timeoutSeconds")) }
-        if program.historyLimit < 1 { errors.append(.invalidNumber("historyLimit")) }
+        if program.stormWindowSec < 1 || program.stormWindowSec > 86_400 * 7 { errors.append(.invalidNumber("stormWindowSec")) }
+        if program.stormMaxRestarts < 1 || program.stormMaxRestarts > 10_000 { errors.append(.invalidNumber("stormMaxRestarts")) }
+        if program.stopWaitSeconds < 0 || program.stopWaitSeconds > 3_600 { errors.append(.invalidNumber("stopWaitSeconds")) }
+        if program.timeoutSeconds < 0 || program.timeoutSeconds > 86_400 * 7 { errors.append(.invalidNumber("timeoutSeconds")) }
+        if program.historyLimit < 1 || program.historyLimit > 100_000 { errors.append(.invalidNumber("historyLimit")) }
         if program.kind == .oneshot, let expression = program.cronExpression,
            (try? CronExpression(expression)) == nil {
             errors.append(.invalidCronExpression)
         }
         if program.logMaxBytes < 0 { errors.append(.invalidNumber("logMaxBytes")) }
-        if program.logBackups < 0 { errors.append(.invalidNumber("logBackups")) }
+        if program.logBackups < 0 || program.logBackups > 1_000 { errors.append(.invalidNumber("logBackups")) }
         return errors
     }
 

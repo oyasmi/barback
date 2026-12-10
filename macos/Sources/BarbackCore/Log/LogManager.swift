@@ -60,7 +60,9 @@ public enum LogManager {
 
         let errFD: Int32
         if mergeStderr {
-            errFD = dup(outFD)
+            // Reuse the O_CLOEXEC descriptor directly; posix_spawn dup2s it onto both fd 1
+            // and fd 2, and `closeFDs` skips closing twice when `errFD == outFD`.
+            errFD = outFD
         } else {
             errFD = open(errPath, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
         }
@@ -77,7 +79,7 @@ public enum LogManager {
         let fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
         guard fd >= 0 else { throw LogManagerError.openFailed(path) }
         writeSeparatorLine(fd: fd, name: name)
-        return LogFDs(outFD: fd, errFD: dup(fd), outPath: path, errPath: path)
+        return LogFDs(outFD: fd, errFD: fd, outPath: path, errPath: path)
     }
 
     /// Follows a program's default log files when it is renamed.
@@ -152,8 +154,8 @@ public enum LogManager {
     }
 
     private static func writeSeparatorLine(fd: Int32, name: String, pid: Int32? = nil) {
-        let formatter = ISO8601DateFormatter()
-        var line = "\n----- \(formatter.string(from: Date())) start \(name)"
+        let timestamp = Date().formatted(.iso8601)
+        var line = "\n----- \(timestamp) start \(name)"
         if let pid { line += " pid=\(pid)" }
         line += " -----\n"
         line.withCString { cstr in
@@ -161,42 +163,92 @@ public enum LogManager {
         }
     }
 
+    /// Rename-based rotation for `.onRestart` before a new process opens the log file:
+    /// avoids copying multi-megabyte logs when no live fd needs to stay attached to the inode.
+    public static func rotateByRename(path: String, backups: Int) throws -> Bool {
+        var st = stat()
+        guard Darwin.stat(path, &st) == 0, st.st_size > 0 else { return false }
+        let fm = FileManager.default
+        if backups > 0 {
+            var isDir: ObjCBool = false
+            let firstBackup = "\(path).1"
+            if fm.fileExists(atPath: firstBackup, isDirectory: &isDir), isDir.boolValue {
+                throw LogManagerError.rotationFailed(String(localized: "备份 \(path).1 失败：\(String(cString: strerror(EISDIR)))"))
+            }
+            shiftBackups(path: path, backups: backups, fm: fm)
+            do {
+                try fm.moveItem(atPath: path, toPath: firstBackup)
+            } catch {
+                throw LogManagerError.rotationFailed(String(localized: "备份 \(path).1 失败：\(error.localizedDescription)"))
+            }
+        } else {
+            do {
+                try fm.removeItem(atPath: path)
+            } catch {
+                throw LogManagerError.rotationFailed(String(localized: "截断 \(path) 失败：errno=\(errno)"))
+            }
+        }
+        return true
+    }
+
+    private static func shiftBackups(path: String, backups: Int, fm: FileManager) {
+        guard backups > 0 else { return }
+        let oldest = "\(path).\(backups)"
+        var isDir: ObjCBool = false
+        if fm.fileExists(atPath: oldest, isDirectory: &isDir), !isDir.boolValue {
+            try? fm.removeItem(atPath: oldest)
+        }
+        var n = backups - 1
+        while n >= 1 {
+            let src = "\(path).\(n)"
+            let dst = "\(path).\(n + 1)"
+            if fm.fileExists(atPath: src) {
+                if fm.fileExists(atPath: dst, isDirectory: &isDir), !isDir.boolValue {
+                    try? fm.removeItem(atPath: dst)
+                }
+                try? fm.moveItem(atPath: src, toPath: dst)
+            }
+            n -= 1
+        }
+    }
+
     /// Copy-then-truncate rotation (design.md D-7): only way to keep the child's fd valid
     /// since it holds the file open via O_APPEND on the original inode.
-    /// `force` rotates regardless of size — used for the `.onRestart` policy, where "rotate"
-    /// means "every fresh process gets a clean file" rather than "this file got too big".
+    /// `force` rotates regardless of size — used when a live file must be rotated on demand.
     public static func rotateIfNeeded(path: String, maxBytes: Int64, backups: Int, force: Bool = false) throws -> Bool {
         guard force || maxBytes > 0 else { return false }
-        let attrs = try? FileManager.default.attributesOfItem(atPath: path)
-        guard let size = attrs?[.size] as? Int64 else { return false }
+        var st = stat()
+        guard Darwin.stat(path, &st) == 0 else { return false }
+        let size = Int64(st.st_size)
         guard force ? size > 0 : size >= maxBytes else { return false }
 
         let fm = FileManager.default
         if backups > 0 {
-            let oldest = "\(path).\(backups)"
-            try? fm.removeItem(atPath: oldest)
-            var n = backups - 1
-            while n >= 1 {
-                let src = "\(path).\(n)"
-                let dst = "\(path).\(n + 1)"
-                if fm.fileExists(atPath: src) {
-                    try? fm.removeItem(atPath: dst)
-                    try? fm.moveItem(atPath: src, toPath: dst)
-                }
-                n -= 1
+            let firstBackup = "\(path).1"
+            var isDir: ObjCBool = false
+            if fm.fileExists(atPath: firstBackup, isDirectory: &isDir), isDir.boolValue {
+                throw LogManagerError.rotationFailed(String(localized: "备份 \(path).1 失败：\(String(cString: strerror(EISDIR)))"))
             }
-            // The backup must actually land *before* the original is touched — this used to be
-            // `try?`, so a full disk or a permission error here silently fell straight through
-            // to `ftruncate` below and destroyed the only copy of everything the file held,
-            // with no working backup ever having been produced (R02).
+            // Copy to a temporary staging file before shifting existing backups so a failed
+            // copy (ENOSPC / permissions) never deletes `.N` or corrupts the backup chain.
+            let staging = "\(path).rotating-\(UUID().uuidString)"
             do {
-                try fm.copyItem(atPath: path, toPath: "\(path).1")
+                try fm.copyItem(atPath: path, toPath: staging)
+                chmod(staging, 0o600)
             } catch {
+                try? fm.removeItem(atPath: staging)
+                throw LogManagerError.rotationFailed(String(localized: "备份 \(path).1 失败：\(error.localizedDescription)"))
+            }
+            shiftBackups(path: path, backups: backups, fm: fm)
+            do {
+                try fm.moveItem(atPath: staging, toPath: firstBackup)
+            } catch {
+                try? fm.removeItem(atPath: staging)
                 throw LogManagerError.rotationFailed(String(localized: "备份 \(path).1 失败：\(error.localizedDescription)"))
             }
         }
 
-        let fd = open(path, O_WRONLY)
+        let fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC)
         guard fd >= 0 else { throw LogManagerError.rotationFailed(String(localized: "无法打开 \(path) 进行截断")) }
         defer { close(fd) }
         // Checking the return value matters here for the same reason as the copy above: an
@@ -206,7 +258,7 @@ public enum LogManager {
         guard ftruncate(fd, 0) == 0 else {
             throw LogManagerError.rotationFailed(String(localized: "截断 \(path) 失败：errno=\(errno)"))
         }
-        let marker = "----- rotated \(ISO8601DateFormatter().string(from: Date())) -----\n"
+        let marker = "----- rotated \(Date().formatted(.iso8601)) -----\n"
         marker.withCString { cstr in _ = write(fd, cstr, strlen(cstr)) }
         return true
     }

@@ -85,14 +85,14 @@ enum StatusStyle {
         }
     }
 
-    /// A service that is failing or waiting on someone, which the panel lifts into a 需要处理
+    /// A program that is failing or waiting on someone, which the panel lifts into a 需要处理
     /// section above everything else instead of leaving it at its priority-order position.
     ///
     /// STARTING counts only while retrying: a crash loop alternates BACKOFF ↔ STARTING every
     /// few seconds, and a row that hopped between sections on each attempt would be
     /// impossible to click. A first, ordinary start is not a problem.
     static func needsAttention(_ snap: ProgramSnapshot) -> Bool {
-        guard snap.program.kind == .service else { return false }
+        guard snap.program.kind == .service else { return snap.hasOneshotProblem }
         switch snap.serviceState ?? .stopped {
         case .fatal, .backoff: return true
         case .starting: return snap.retryCount > 0

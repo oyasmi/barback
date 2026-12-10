@@ -6,7 +6,9 @@ struct ProgramFormView: View {
     @Binding var program: Program
     @Binding var environmentText: String
     @Binding var expandedSections: [Int64: Set<String>]
-    @Binding var scrollAnchors: [Int64: String]
+    let scrollAnchor: (Int64) -> String?
+    let onScrollAnchorChange: (Int64, String?) -> Void
+    let basePath: String?
     let environmentErrors: [String]
     let validationRequest: Int
     let isSaving: Bool
@@ -42,7 +44,9 @@ struct ProgramFormView: View {
                 program: $program,
                 environmentText: $environmentText,
                 expandedSections: $expandedSections,
-                scrollAnchors: $scrollAnchors,
+                scrollAnchor: scrollAnchor,
+                onScrollAnchorChange: onScrollAnchorChange,
+                basePath: basePath,
                 index: index,
                 validationRequest: validationRequest,
                 existingGroups: existingGroups
@@ -108,7 +112,9 @@ struct ProgramFormView: View {
         guard let snapshot, !isNew else { return String(localized: "尚未保存") }
         var parts: [String] = []
         if let pid = snapshot.pid { parts.append("PID \(pid)") }
-        if snapshot.isActive, let startedAt = snapshot.startedAt { parts.append(String(localized: "已运行 \(Self.uptime(since: startedAt))")) }
+        if snapshot.isActive, let startedAt = snapshot.startedAt {
+            parts.append("\(String(localized: "启动于")) \(StatusStyle.timestamp(startedAt))")
+        }
         if let run = snapshot.lastRun, snapshot.program.kind == .oneshot, !snapshot.isActive {
             parts.append(StatusStyle.timestamp(run.startedAt))
             if let duration = run.duration { parts.append(String(localized: "耗时 \(StatusStyle.runDuration(duration))")) }
@@ -179,17 +185,6 @@ struct ProgramFormView: View {
         if isNew { return String(localized: "尚未保存") }
         if isDirty { return String(localized: "有未保存的更改") }
         return needsRestart ? String(localized: "已保存 · 待重启") : String(localized: "已保存")
-    }
-
-    static func uptime(since date: Date) -> String {
-        let seconds = Int(max(0, Date().timeIntervalSince(date)))
-        let days = seconds / 86400
-        let hours = (seconds % 86400) / 3600
-        let minutes = (seconds % 3600) / 60
-        if days > 0 { return String(localized: "\(days) 天 \(hours) 小时") }
-        if hours > 0 { return String(localized: "\(hours) 小时 \(minutes) 分") }
-        if minutes > 0 { return String(localized: "\(minutes) 分") }
-        return String(localized: "\(seconds) 秒")
     }
 }
 

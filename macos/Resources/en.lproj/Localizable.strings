@@ -19,7 +19,6 @@
 "%@ 未在期限内退出，已强制终止。" = "%@ did not exit in time and was force quit.";
 "%@，%lld 秒后强杀" = "%1$@, kill after %2$lld s";
 "%lld 个进程运行中" = "%lld processes running";
-"%lld 分" = "%lld min";
 "%lld 分 %lld 秒" = "%lld min %lld s";
 "%lld 分钟" = "%lld min";
 "%lld 分钟前" = "%lld min ago";
@@ -142,7 +141,6 @@
 "命令无法解析" = "The command cannot be parsed";
 "唤醒后核对" = "Checked after wake";
 "在 Finder 中显示" = "Show in Finder";
-"在访达中打开" = "Open in Finder";
 "在配置窗口新建服务或一次性命令，\n也可以从 supervisor 配置粘贴导入。" = "Create a service or one-shot command in the configuration window,\nor paste a supervisor configuration to import it.";
 "基本信息" = "Basics";
 "备份 %@.1 失败：%@" = "Backing up %@.1 failed: %@";
@@ -187,7 +185,6 @@
 "已忽略无法识别的退出码：%@" = "Ignored unrecognized exit codes: %@";
 "已排定重试" = "Retry scheduled";
 "已添加程序说明" = "Has notes";
-"已运行 %@" = "Up %@";
 "已退出" = "Exited";
 "已配置 %lld 个变量" = "%lld variables";
 "已重启 %lld 次" = "Restarted %lld times";
@@ -297,7 +294,7 @@
 "正常退出码" = "Expected exit codes";
 "此项使用自定义值" = "This field uses a custom value";
 "每次执行单独记录输出 · 保留 %lld 条" = "Output recorded per run · keeps %lld";
-"每次执行的输出单独保存，可从右上角的「日志」或「历史」查看。" = "Each run’s output is saved separately; open it from Log or History at the top right.";
+"每次执行的输出单独保存，可从右上角的「本次输出」或「历史」查看。" = "Each run’s output is saved separately; open it from Run output or History at the top right.";
 "每行一个 KEY=VALUE，覆盖登录环境中的同名变量。变量名前加 * 标记敏感值，导出时打码。" = "One KEY=VALUE per line; overrides variables of the same name in the login environment. Prefix a name with * to mark the value sensitive; it is masked in exports.";
 "没有匹配「%@」的程序" = "No programs match “%@”";
 "没有符合筛选的程序" = "No programs match this filter";
@@ -479,3 +476,29 @@
 "本次输出 · %@" = "Run output · %@";
 "日志操作失败" = "Log operation failed";
 "资源数据在面板打开期间每 3 秒更新" = "Resource data refreshes every 3 seconds while the panel is open";
+
+/* Menus, accessibility, preferences and validation feedback. */
+"Barback · %lld 个运行中" = "Barback · %lld running";
+"Barback · 执行中" = "Barback · Running";
+"Barback · 有服务已停止" = "Barback · Services stopped";
+"Barback · 需要处理" = "Barback · Needs attention";
+"下次触发：%@" = "Next run: %@";
+"信息" = "Info";
+"关闭窗口" = "Close Window";
+"前置全部窗口" = "Bring All to Front";
+"导出失败" = "Export failed";
+"导出诊断包失败" = "Failed to export diagnostics";
+"打开系统设置" = "Open System Settings";
+"抓取中…" = "Capturing…";
+"文件" = "File";
+"无法更改开机自动启动" = "Cannot change Open at Login";
+"最小化" = "Minimize";
+"未找到有效的 `[program:x]` 配置段" = "No valid `[program:x]` sections found";
+"查找" = "Find";
+"查找上一个" = "Find Previous";
+"查找下一个" = "Find Next";
+"窗口" = "Window";
+"系统通知权限已关闭，请前往系统设置开启。" = "Notifications are disabled in System Settings.";
+"缩放" = "Zoom";
+"警告" = "Warning";
+"错误" = "Error";

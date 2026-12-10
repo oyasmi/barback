@@ -4,13 +4,23 @@ import BarbackCore
 /// Application menus, shared by the status item's right-click menu and the main menu.
 @MainActor
 enum AppMenuBuilder {
-    /// A programmatically launched app has no nib-provided Edit menu. Install one
-    /// so AppKit routes editing shortcuts to the focused control in every window.
+    /// A programmatically launched app has no nib-provided menus. Install File, Edit (including
+    /// Find), and Window menus so standard macOS shortcuts (⌘W, ⌘F, ⌘G, ⌘M, ⌘C/V/Z) work
+    /// in every window.
     static func buildMainMenu(appState: AppState, windowController: WindowController) -> NSMenu {
         let menu = NSMenu()
         let appItem = NSMenuItem(title: "Barback", action: nil, keyEquivalent: "")
         appItem.submenu = build(appState: appState, windowController: windowController)
         menu.addItem(appItem)
+
+        let fileMenu = NSMenu(title: String(localized: "文件"))
+        let closeItem = NSMenuItem(title: String(localized: "关闭窗口"), action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+        closeItem.keyEquivalentModifierMask = [.command]
+        closeItem.target = nil
+        fileMenu.addItem(closeItem)
+        let fileItem = NSMenuItem(title: String(localized: "文件"), action: nil, keyEquivalent: "")
+        fileItem.submenu = fileMenu
+        menu.addItem(fileItem)
 
         let editMenu = NSMenu(title: String(localized: "编辑"))
         let commands: [(String, Selector, String, NSEvent.ModifierFlags)] = [
@@ -29,9 +39,44 @@ enum AppMenuBuilder {
             item.target = nil
             editMenu.addItem(item)
         }
+        editMenu.addItem(.separator())
+        let findMenu = NSMenu(title: String(localized: "查找"))
+        let findCommands: [(String, NSTextFinder.Action, String, NSEvent.ModifierFlags)] = [
+            (String(localized: "查找…"), .showFindInterface, "f", [.command]),
+            (String(localized: "查找下一个"), .nextMatch, "g", [.command]),
+            (String(localized: "查找上一个"), .previousMatch, "g", [.command, .shift])
+        ]
+        for (title, finderAction, key, modifiers) in findCommands {
+            let item = NSMenuItem(title: title, action: #selector(NSTextView.performTextFinderAction(_:)), keyEquivalent: key)
+            item.keyEquivalentModifierMask = modifiers
+            item.tag = finderAction.rawValue
+            item.target = nil
+            findMenu.addItem(item)
+        }
+        let findItem = NSMenuItem(title: String(localized: "查找"), action: nil, keyEquivalent: "")
+        findItem.submenu = findMenu
+        editMenu.addItem(findItem)
+
         let editItem = NSMenuItem(title: String(localized: "编辑"), action: nil, keyEquivalent: "")
         editItem.submenu = editMenu
         menu.addItem(editItem)
+
+        let windowMenu = NSMenu(title: String(localized: "窗口"))
+        let minimizeItem = NSMenuItem(title: String(localized: "最小化"), action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+        minimizeItem.keyEquivalentModifierMask = [.command]
+        minimizeItem.target = nil
+        windowMenu.addItem(minimizeItem)
+        let zoomItem = NSMenuItem(title: String(localized: "缩放"), action: #selector(NSWindow.performZoom(_:)), keyEquivalent: "")
+        zoomItem.target = nil
+        windowMenu.addItem(zoomItem)
+        windowMenu.addItem(.separator())
+        let bringAllItem = NSMenuItem(title: String(localized: "前置全部窗口"), action: #selector(NSApplication.arrangeInFront(_:)), keyEquivalent: "")
+        bringAllItem.target = nil
+        windowMenu.addItem(bringAllItem)
+        let windowItem = NSMenuItem(title: String(localized: "窗口"), action: nil, keyEquivalent: "")
+        windowItem.submenu = windowMenu
+        menu.addItem(windowItem)
+        NSApp.windowsMenu = windowMenu
         return menu
     }
 

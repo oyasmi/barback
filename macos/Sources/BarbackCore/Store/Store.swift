@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 /// SQLite-backed persistence for programs, live snapshots, run history, events and settings.
 /// Design.md §5: single file, WAL, all writes from one serial queue owned by the caller
@@ -19,9 +22,14 @@ public final class Store {
         try FileManager.default.createDirectory(atPath: (dbPath as NSString).deletingLastPathComponent, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try FileManager.default.createDirectory(atPath: backupsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         self.db = try SQLiteDatabase(path: dbPath)
-        try Self.applyPragmas(db)
         try migrateIfNeeded()
+        Self.restrictPermissions(dbPath)
+    }
+
+    private static func restrictPermissions(_ dbPath: String) {
         chmod(dbPath, 0o600)
+        chmod(dbPath + "-wal", 0o600)
+        chmod(dbPath + "-shm", 0o600)
     }
 
     /// The single writer on `barback.core` never contends with itself, but WAL still allows
@@ -33,12 +41,18 @@ public final class Store {
         try db.exec("PRAGMA synchronous=NORMAL")
         try db.exec("PRAGMA foreign_keys=ON")
         try db.exec("PRAGMA busy_timeout=5000")
+        try db.exec("PRAGMA journal_size_limit=8388608")
     }
 
     private func migrateIfNeeded() throws {
-        let ok = db.integrityCheck()
         var recovering = false
-        if !ok {
+        do {
+            try Self.applyPragmas(db)
+        } catch {
+            try recoverFromCorruption()
+            recovering = true
+        }
+        if !recovering && !db.integrityCheck() {
             try recoverFromCorruption()
             recovering = true
         }
@@ -84,9 +98,28 @@ public final class Store {
                 try db.setUserVersion(3)
             }
         }
+        if db.userVersion < 4 {
+            try db.inTransaction {
+                try db.exec("CREATE INDEX IF NOT EXISTS idx_run_time ON run(started_at DESC, id DESC)")
+                try db.exec("CREATE INDEX IF NOT EXISTS idx_run_outcome_time ON run(outcome, started_at DESC, id DESC)")
+                try db.exec("CREATE INDEX IF NOT EXISTS idx_event_program_time ON event(program_id, ts DESC)")
+                try db.exec("CREATE INDEX IF NOT EXISTS idx_event_level_time ON event(level, ts DESC)")
+                try db.setUserVersion(4)
+            }
+        }
         if recovering {
             restoredProgramCount = (try? restoreFromLatestConfigBackup()) ?? 0
         }
+    }
+
+    public func inTransaction<T>(_ body: () throws -> T) throws -> T {
+        try db.inTransaction(body)
+    }
+
+    public func closeCleanly() {
+        try? db.exec("PRAGMA optimize")
+        try? db.exec("PRAGMA wal_checkpoint(TRUNCATE)")
+        db.close()
     }
 
     /// Quarantines the corrupt file (rather than deleting it — it may still be forensically
@@ -254,22 +287,25 @@ public final class Store {
 
     @discardableResult
     public func insertRun(_ run: RunRecord) throws -> Int64 {
-        let stmt = try db.prepare("""
-            INSERT INTO run (program_id, trigger, pid, started_at, ended_at, exit_code, term_signal, outcome, log_path)
-            VALUES (?,?,?,?,?,?,?,?,?)
-            """)
-        stmt.bind(1, run.programId)
-        stmt.bind(2, run.trigger.rawValue)
-        stmt.bindOptional(3, run.pid)
-        stmt.bind(4, run.startedAt.timeIntervalSince1970)
-        stmt.bindOptional(5, run.endedAt?.timeIntervalSince1970)
-        stmt.bindOptional(6, run.exitCode)
-        stmt.bindOptional(7, run.termSignal)
-        stmt.bindOptional(8, run.outcome?.rawValue)
-        stmt.bindOptional(9, run.logPath)
-        try stmt.run()
-        try incrementRunTotal(programId: run.programId)
-        return db.lastInsertRowID
+        try db.inTransaction {
+            let stmt = try db.prepare("""
+                INSERT INTO run (program_id, trigger, pid, started_at, ended_at, exit_code, term_signal, outcome, log_path)
+                VALUES (?,?,?,?,?,?,?,?,?)
+                """)
+            stmt.bind(1, run.programId)
+            stmt.bind(2, run.trigger.rawValue)
+            stmt.bindOptional(3, run.pid)
+            stmt.bind(4, run.startedAt.timeIntervalSince1970)
+            stmt.bindOptional(5, run.endedAt?.timeIntervalSince1970)
+            stmt.bindOptional(6, run.exitCode)
+            stmt.bindOptional(7, run.termSignal)
+            stmt.bindOptional(8, run.outcome?.rawValue)
+            stmt.bindOptional(9, run.logPath)
+            try stmt.run()
+            let insertedId = db.lastInsertRowID
+            try incrementRunTotal(programId: run.programId)
+            return insertedId
+        }
     }
 
     /// Bumps the program's lifetime run counter. Kept separate from `historyLimit`-bound
@@ -449,26 +485,33 @@ public final class Store {
     /// Expressed as one `NOT IN (subquery)` predicate reused for both the SELECT and the
     /// DELETE, so the parameter count stays fixed regardless of how many rows are being
     /// trimmed — the same unbounded-`IN`-list hazard as `deleteRuns` above (ex-F46).
-    public func trimRunHistory(programId: Int64, historyLimit: Int) throws -> [String] {
-        let keepSubquery = "SELECT id FROM run WHERE program_id = ? ORDER BY started_at DESC LIMIT ?"
-        let selectStmt = try db.prepare("SELECT log_path FROM run WHERE program_id = ? AND id NOT IN (\(keepSubquery))")
-        selectStmt.bind(1, programId)
-        selectStmt.bind(2, programId)
-        selectStmt.bind(3, historyLimit)
-        var paths: [String] = []
-        var hasRowsToTrim = false
-        while try selectStmt.step() {
-            hasRowsToTrim = true
-            if let p = selectStmt.columnStringOptional(0) { paths.append(p) }
-        }
-        guard hasRowsToTrim else { return [] }
+    public func trimRunHistory(programId: Int64, historyLimit: Int, excludingRunId: Int64? = nil) throws -> [String] {
+        try db.inTransaction {
+            let keepSubquery = "SELECT id FROM run WHERE program_id = ? ORDER BY started_at DESC, id DESC LIMIT ?"
+            let excludeClause = excludingRunId == nil ? "" : " AND id != ?"
+            let selectStmt = try db.prepare("SELECT log_path FROM run WHERE program_id = ?\(excludeClause) AND id NOT IN (\(keepSubquery))")
+            var idx: Int32 = 1
+            selectStmt.bind(idx, programId); idx += 1
+            if let excludingRunId { selectStmt.bind(idx, excludingRunId); idx += 1 }
+            selectStmt.bind(idx, programId); idx += 1
+            selectStmt.bind(idx, historyLimit)
+            var paths: [String] = []
+            var hasRowsToTrim = false
+            while try selectStmt.step() {
+                hasRowsToTrim = true
+                if let p = selectStmt.columnStringOptional(0) { paths.append(p) }
+            }
+            guard hasRowsToTrim else { return [] }
 
-        let deleteStmt = try db.prepare("DELETE FROM run WHERE program_id = ? AND id NOT IN (\(keepSubquery))")
-        deleteStmt.bind(1, programId)
-        deleteStmt.bind(2, programId)
-        deleteStmt.bind(3, historyLimit)
-        try deleteStmt.run()
-        return paths
+            let deleteStmt = try db.prepare("DELETE FROM run WHERE program_id = ?\(excludeClause) AND id NOT IN (\(keepSubquery))")
+            idx = 1
+            deleteStmt.bind(idx, programId); idx += 1
+            if let excludingRunId { deleteStmt.bind(idx, excludingRunId); idx += 1 }
+            deleteStmt.bind(idx, programId); idx += 1
+            deleteStmt.bind(idx, historyLimit)
+            try deleteStmt.run()
+            return paths
+        }
     }
 
     // MARK: - Events
@@ -525,6 +568,20 @@ public final class Store {
         return results
     }
 
+    public func fetchLatestProblemEvent(since cutoff: Date) throws -> EventRecord? {
+        let stmt = try db.prepare("SELECT id, ts, level, program_id, type, detail_json FROM event WHERE level != 'info' AND ts >= ? ORDER BY ts DESC LIMIT 1")
+        stmt.bind(1, cutoff.timeIntervalSince1970)
+        guard try stmt.step() else { return nil }
+        return EventRecord(
+            id: stmt.columnInt64(0),
+            ts: Date(timeIntervalSince1970: stmt.columnDouble(1)),
+            level: EventLevel(rawValue: stmt.columnString(2)) ?? .warn,
+            programId: stmt.columnInt64Optional(3),
+            type: EventType(rawValue: stmt.columnString(4)) ?? .stateChanged,
+            detailJSON: stmt.columnString(5)
+        )
+    }
+
     // MARK: - Settings
 
     public func getSetting(_ key: String) throws -> String? {
@@ -546,8 +603,39 @@ public final class Store {
     public func writeConfigBackup(_ jsonData: Data, keep: Int = 10) throws {
         let ts = Int(Date().timeIntervalSince1970)
         let path = (backupsDir as NSString).appendingPathComponent("config-\(ts).json")
-        try jsonData.write(to: URL(fileURLWithPath: path), options: [.atomic])
-        chmod(path, 0o600)
+        let tmpPath = (backupsDir as NSString).appendingPathComponent(".config-\(ts)-\(UUID().uuidString).tmp")
+        let fd = open(tmpPath, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0o600)
+        guard fd >= 0 else {
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        var writeError: Int32 = 0
+        jsonData.withUnsafeBytes { rawBuffer in
+            guard let base = rawBuffer.baseAddress else { return }
+            var written = 0
+            let total = rawBuffer.count
+            while written < total {
+                let n = write(fd, base.advanced(by: written), total - written)
+                if n > 0 {
+                    written += n
+                } else if n == -1 && errno == EINTR {
+                    continue
+                } else {
+                    writeError = errno
+                    break
+                }
+            }
+        }
+        let closeResult = close(fd)
+        if writeError != 0 || closeResult != 0 {
+            let err = writeError != 0 ? writeError : errno
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
+        if Darwin.rename(tmpPath, path) != 0 {
+            let err = errno
+            _ = Darwin.unlink(tmpPath)
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(err))
+        }
         let fm = FileManager.default
         let existing = ((try? fm.contentsOfDirectory(atPath: backupsDir)) ?? [])
             .filter { $0.hasPrefix("config-") }

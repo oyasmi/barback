@@ -234,6 +234,9 @@ public enum ServiceStateMachine {
 
         // --- stop from any active state ---
         case (.starting, .stop), (.running, .stop):
+            if r.state == .starting {
+                actions.append(.cancelStartTimer)
+            }
             r.state = .stopping
             r.stopRequested = true
             actions.append(.sendSignal(name: config.stopSignal, group: config.stopAsGroup))

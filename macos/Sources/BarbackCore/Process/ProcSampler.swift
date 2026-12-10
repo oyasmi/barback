@@ -44,16 +44,22 @@ public enum ProcSampler {
         lock.lock()
         let previous = box.lastCPUTime[pid]
         box.lastCPUTime[pid] = (totalCPUSeconds, now)
+        if box.lastCPUTime.count > 128 {
+            box.lastCPUTime = box.lastCPUTime.filter { now - $0.value.wall <= 120 }
+        }
         lock.unlock()
 
         // A window shorter than this is mostly scheduling noise divided by a tiny number,
-        // which reads as a wild percentage rather than a measurement.
+        // which reads as a wild percentage rather than a measurement. A negative CPU delta
+        // means the PID was reused by a newer process, so treat it as a fresh baseline.
         var cpuPercent: Double?
         if let previous, now - previous.wall >= 0.1 {
             let deltaCPU = totalCPUSeconds - previous.total
-            let deltaWall = now - previous.wall
-            let maxPercent = 100.0 * Double(ProcessInfo.processInfo.activeProcessorCount)
-            cpuPercent = max(0, min(maxPercent, (deltaCPU / deltaWall) * 100))
+            if deltaCPU >= 0 {
+                let deltaWall = now - previous.wall
+                let maxPercent = 100.0 * Double(ProcessInfo.processInfo.activeProcessorCount)
+                cpuPercent = max(0, min(maxPercent, (deltaCPU / deltaWall) * 100))
+            }
         }
 
         return ProcSample(totalCPUSeconds: totalCPUSeconds, cpuPercent: cpuPercent,

@@ -102,9 +102,10 @@ public enum ProcessHost {
         guard result == 0 else { throw ProcessHostError.posixSpawnFailed(result) }
 
         var info = proc_bsdinfo()
-        let size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
+        let expectedSize = Int32(MemoryLayout<proc_bsdinfo>.size)
+        let size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, expectedSize)
         let startTime: Double
-        if size > 0 {
+        if size == expectedSize {
             startTime = Double(info.pbi_start_tvsec) + Double(info.pbi_start_tvusec) / 1_000_000.0
         } else {
             startTime = Date().timeIntervalSince1970
@@ -117,16 +118,20 @@ public enum ProcessHost {
     public static func signal(pid: Int32, pgid: Int32?, name: String, asGroup: Bool) {
         let sig = signalNumber(name)
         if asGroup, let pgid {
+            guard pgid > 0 else { return }
             Darwin.kill(-pgid, sig)
         } else {
+            guard pid > 0 else { return }
             Darwin.kill(pid, sig)
         }
     }
 
     public static func sendKill(pid: Int32, pgid: Int32?, asGroup: Bool) {
         if asGroup, let pgid {
+            guard pgid > 0 else { return }
             Darwin.kill(-pgid, SIGKILL)
         } else {
+            guard pid > 0 else { return }
             Darwin.kill(pid, SIGKILL)
         }
     }
@@ -147,10 +152,11 @@ public enum ProcessHost {
     /// Confirms a pid is still alive AND matches the recorded start time, guarding
     /// against PID reuse (design.md §3.7, REL-4).
     public static func verifyAlive(pid: Int32, expectedStartTime: Double, tolerance: Double = 1.0) -> Bool {
-        guard Darwin.kill(pid, 0) == 0 else { return false }
+        guard pid > 0, Darwin.kill(pid, 0) == 0 else { return false }
         var info = proc_bsdinfo()
-        let size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, Int32(MemoryLayout<proc_bsdinfo>.size))
-        guard size > 0 else { return false }
+        let expectedSize = Int32(MemoryLayout<proc_bsdinfo>.size)
+        let size = proc_pidinfo(pid, PROC_PIDTBSDINFO, 0, &info, expectedSize)
+        guard size == expectedSize else { return false }
         // A zombie still answers `kill(pid, 0)` and still reports its old start time, so
         // without this check a child whose NOTE_EXIT was somehow missed (the rare race
         // `reconcileLiveness`'s 300s safety net exists to catch) reads as "alive" forever —

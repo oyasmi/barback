@@ -97,4 +97,18 @@ struct LogTailModelTests {
         try await waitForText("created\n", in: model)
         #expect(model.fileAvailable)
     }
+
+    @Test func loadOnceReadsWithoutWatchingAndCachesFilter() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("run.log")
+        try "alpha\nbeta\nALPHA2\n".write(to: file, atomically: false, encoding: .utf8)
+        let model = LogTailModel(path: file.path)
+        model.loadOnce()
+        #expect(model.fileAvailable)
+        #expect(model.text == "alpha\nbeta\nALPHA2\n")
+        let filtered = model.filteredResult(matching: "alpha")
+        #expect(filtered.count == 2)
+        #expect(filtered.text == "alpha\nALPHA2")
+    }
 }

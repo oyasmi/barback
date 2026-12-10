@@ -12,6 +12,7 @@ struct ProgramRowView: View {
     @ObservedObject var model: StatusPanelModel
 
     @State private var isHovering = false
+    @AppStorage(Preferences.Key.menuDensity) private var menuDensity = MenuDensity.normal.rawValue
 
     private var isExpanded: Bool { model.expandedId == snap.id }
     private var isSelected: Bool { model.selectedId == snap.id }
@@ -21,7 +22,14 @@ struct ProgramRowView: View {
     private var isService: Bool { snap.program.kind == .service }
     private var serviceState: ServiceState { snap.serviceState ?? .stopped }
 
-    private var isCompact: Bool { Preferences.menuDensity == .compact }
+    private var isCompact: Bool { menuDensity == MenuDensity.compact.rawValue }
+
+    private var accessibilityRowLabel: String {
+        var parts = [snap.program.name, style.label]
+        if !snap.program.enabled { parts.append(String(localized: "已停用")) }
+        if snap.needsRestart, isService { parts.append(String(localized: "配置已变更，重启后生效")) }
+        return parts.joined(separator: ", ")
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -54,7 +62,7 @@ struct ProgramRowView: View {
         .overlay(alignment: .topLeading) { accentBar }
         .onHover { isHovering = $0 }
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("\(snap.program.name)，\(style.label)")
+        .accessibilityLabel(accessibilityRowLabel)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
         // The secondary buttons are invisible until hovered, which also hides them from
         // VoiceOver; the same actions are offered here instead.
@@ -63,7 +71,9 @@ struct ProgramRowView: View {
             if isService, serviceState.isActive {
                 Button(String(localized: "重启")) { model.restart(snap) }
             }
-            Button(isService ? String(localized: "查看日志") : String(localized: "查看本次输出")) { model.openLog(snap) }
+            if isService || snap.lastRun != nil {
+                Button(isService ? String(localized: "查看日志") : String(localized: "查看本次输出")) { model.openLog(snap) }
+            }
             if !isService {
                 Button(String(localized: "执行历史")) { model.openHistory(snap) }
             }
@@ -379,6 +389,9 @@ struct ProgramRowView: View {
             pairs.append((String(localized: "停止信号"), "SIG\(snap.program.stopSignal)"))
         } else {
             pairs.append((String(localized: "执行次数"), String(localized: "\(snap.runCount) 次")))
+            if let cron = snap.program.cronExpression, !cron.isEmpty {
+                pairs.append((String(localized: "CRON 定时"), cron))
+            }
             if snap.program.timeoutSeconds > 0 {
                 pairs.append((String(localized: "超时时间"), String(localized: "\(snap.program.timeoutSeconds) 秒")))
             }

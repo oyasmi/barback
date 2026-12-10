@@ -17,6 +17,7 @@ final class CronScheduler {
     private var stopped = false
 
     var nextDeadline: Date? { entries.values.compactMap(\.next).min() }
+    var hasSchedules: Bool { !entries.isEmpty }
 
     init(queue: DispatchQueue, run: @escaping (Int64) -> Void) {
         self.queue = queue
@@ -83,8 +84,12 @@ final class CronScheduler {
         guard !suspended, !stopped, let deadline = nextDeadline else { return }
         let token = generation
         let source = DispatchSource.makeTimerSource(queue: queue)
-        let seconds = deadline.timeIntervalSince1970
-        let wallTime = timespec(tv_sec: Int(seconds), tv_nsec: 0)
+        // Guard against DispatchWallTime waking a few milliseconds early before `deadline`,
+        // which would otherwise find `due` empty and re-arm into a tight spin loop.
+        let target = max(deadline.timeIntervalSince1970, Date().timeIntervalSince1970 + 0.05)
+        let wholeSeconds = floor(target)
+        let nanos = Int((target - wholeSeconds) * 1_000_000_000)
+        let wallTime = timespec(tv_sec: Int(wholeSeconds), tv_nsec: max(0, min(999_999_999, nanos)))
         // Fixed 1s leeway: a percentage of a months-away deadline would miss its minute.
         source.schedule(wallDeadline: DispatchWallTime(timespec: wallTime), leeway: .seconds(1))
         source.setEventHandler { [weak self] in

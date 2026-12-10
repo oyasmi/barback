@@ -65,4 +65,8 @@ struct TerminalTextTests {
     @Test func unterminatedEscapeDoesNotLeakIntoTheLine() {
         #expect(TerminalText.clean("text\u{1B}[3") == "text")
     }
+
+    @Test func stripsThreeByteCharsetDesignationEscapes() {
+        #expect(TerminalText.clean("\u{1B}(Bplain\u{1B})0text") == "plaintext")
+    }
 }

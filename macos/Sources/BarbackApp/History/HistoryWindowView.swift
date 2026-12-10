@@ -4,6 +4,7 @@ import BarbackCore
 struct HistoryWindowView: View {
     @ObservedObject var model: HistoryWindowModel
     @ObservedObject var appState: AppState
+    @State private var selectedRunId: RunRecord.ID?
     @State private var viewingRun: RunRecord?
     let onRerun: (RunRecord) -> Void
 
@@ -30,7 +31,7 @@ struct HistoryWindowView: View {
             .padding(10)
             .disabled(model.isClearing)
             Divider()
-            Table(model.runs) {
+            Table(model.runs, selection: $selectedRunId) {
                 TableColumn("程序") { run in
                     Text(programName(run.programId)).help(programName(run.programId))
                 }.width(min: 90, ideal: 130)
@@ -45,17 +46,34 @@ struct HistoryWindowView: View {
                 TableColumn("耗时") { run in Text(run.duration.map(StatusStyle.runDuration) ?? "—") }
                 TableColumn("退出码") { run in Text(run.exitCode.map(String.init) ?? "—") }
                 TableColumn("操作") { run in
+                    let isOneshot = appState.program(id: run.programId)?.program.kind == .oneshot
                     Menu("操作") {
                         Button("查看输出") { viewingRun = run }
-                        if appState.program(id: run.programId)?.program.kind == .oneshot {
+                        if isOneshot {
                             Divider()
                             Button("用当前配置再次运行…") { onRerun(run) }
                                 .disabled(rerunUnavailableReason(run) != nil)
                         }
                     }
                     .menuStyle(.borderlessButton)
-                    .help(rerunUnavailableReason(run) ?? String(localized: "查看本次输出，或用当前配置再次运行"))
+                    .help(isOneshot
+                          ? (rerunUnavailableReason(run) ?? String(localized: "查看本次输出，或用当前配置再次运行"))
+                          : String(localized: "查看输出"))
                 }.width(70)
+            }
+            .contextMenu(forSelectionType: RunRecord.ID.self) { ids in
+                if let id = ids.first, let run = model.runs.first(where: { $0.id == id }) {
+                    Button("查看输出") { viewingRun = run }
+                    if appState.program(id: run.programId)?.program.kind == .oneshot {
+                        Divider()
+                        Button("用当前配置再次运行…") { onRerun(run) }
+                            .disabled(rerunUnavailableReason(run) != nil)
+                    }
+                }
+            } primaryAction: { ids in
+                if let id = ids.first, let run = model.runs.first(where: { $0.id == id }) {
+                    viewingRun = run
+                }
             }
             .disabled(model.isClearing)
             .overlay {
@@ -129,12 +147,13 @@ private struct RunOutputSheet: View {
     let programName: String
     @Environment(\.dismiss) private var dismiss
     @AppStorage(Preferences.Key.logFontSize) private var fontSize = 11.0
-    @State private var automaticallyScrolls = true
+    @State private var automaticallyScrolls: Bool
     @StateObject private var model: LogTailModel
 
     init(run: RunRecord, programName: String) {
         self.run = run
         self.programName = programName
+        _automaticallyScrolls = State(initialValue: run.endedAt == nil)
         _model = StateObject(wrappedValue: LogTailModel(path: run.logPath ?? ""))
     }
 
@@ -161,7 +180,10 @@ private struct RunOutputSheet: View {
             }
         }
         .frame(width: 680, height: 440)
-        .onAppear { if run.logPath != nil { model.start() } }
+        .onAppear {
+            guard run.logPath != nil else { return }
+            if run.endedAt == nil { model.start() } else { model.loadOnce() }
+        }
         .onDisappear { model.stop() }
     }
 }

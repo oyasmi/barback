@@ -21,17 +21,29 @@ public struct LogLineAssembler {
     public mutating func append<Bytes: Sequence>(_ bytes: Bytes) -> [String] where Bytes.Element == UInt8 {
         carry.append(contentsOf: bytes)
         var lines: [String] = []
+        var cursor = 0
         if let lastNewline = carry.lastIndex(of: 0x0A) {
-            for line in carry[..<lastNewline].split(separator: 0x0A, omittingEmptySubsequences: false) {
-                lines.append(TerminalText.clean(String(decoding: line, as: UTF8.self)))
+            var start = 0
+            while start <= lastNewline {
+                let nl = carry[start...lastNewline].firstIndex(of: 0x0A) ?? lastNewline
+                lines.append(TerminalText.clean(String(decoding: carry[start..<nl], as: UTF8.self)))
+                start = nl + 1
             }
-            carry.removeSubrange(...lastNewline)
+            cursor = lastNewline + 1
         }
-        while carry.count > Self.maxLineBytes {
-            var cut = Self.completeUTF8Length(carry[..<Self.maxLineBytes])
+        while carry.count - cursor > Self.maxLineBytes {
+            let end = cursor + Self.maxLineBytes
+            var cut = Self.completeUTF8Length(carry[cursor..<end])
             if cut == 0 { cut = Self.maxLineBytes }
-            lines.append(TerminalText.clean(String(decoding: carry[..<cut], as: UTF8.self)))
-            carry.removeSubrange(..<cut)
+            lines.append(TerminalText.clean(String(decoding: carry[cursor..<(cursor + cut)], as: UTF8.self)))
+            cursor += cut
+        }
+        if cursor > 0 {
+            if cursor == carry.count {
+                carry.removeAll(keepingCapacity: carry.capacity <= Self.maxLineBytes * 2)
+            } else {
+                carry.removeFirst(cursor)
+            }
         }
         return lines
     }
@@ -74,7 +86,7 @@ public enum TerminalText {
     /// characters, and resolves carriage returns the way a terminal would show the line in the
     /// end: `50%\r60%` reads as `60%`. A carriage return at the very end is just CRLF.
     public static func clean(_ line: String) -> String {
-        guard line.unicodeScalars.contains(where: { ($0.value < 0x20 && $0.value != 0x09) || $0.value == 0x7F }) else {
+        guard line.utf8.contains(where: { ($0 < 0x20 && $0 != 0x09) || $0 == 0x7F }) else {
             return line
         }
         let scalars = Array(line.unicodeScalars)
@@ -87,7 +99,7 @@ public enum TerminalText {
                 continue
             }
             if value == 0x0D {
-                if index + 1 < scalars.count { output.removeAll() }
+                if index + 1 < scalars.count { output.removeAll(keepingCapacity: true) }
             } else if value == 0x09 || (value >= 0x20 && value != 0x7F) {
                 output.append(scalars[index])
             }
@@ -114,8 +126,11 @@ public enum TerminalText {
                 index += 1
             }
             return scalars.count
+        case "(", ")", "*", "+", "#":
+            // Three-byte charset designation / DEC line-attribute escapes such as ESC ( B.
+            return min(start + 2, scalars.count)
         default:
-            // Two-character escapes such as ESC 7 / ESC 8 / ESC (B.
+            // Two-character escapes such as ESC 7 / ESC 8.
             return index
         }
     }

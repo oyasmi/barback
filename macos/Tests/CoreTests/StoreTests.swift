@@ -158,7 +158,7 @@ struct StoreTests {
         #expect(migrated?.runTotal == 3)
         #expect(migrated?.cronExpression == nil)
         let version = try SQLiteDatabase(path: dbPath)
-        #expect(version.userVersion == 3)
+        #expect(version.userVersion == 4)
         let backupNames = try FileManager.default.contentsOfDirectory(atPath: backupsDir)
         let backup = try #require(backupNames.first { $0.hasPrefix("config-") })
         let backupData = try Data(contentsOf: URL(fileURLWithPath: backupsDir).appendingPathComponent(backup))
@@ -232,5 +232,27 @@ struct StoreTests {
         #expect(reused == original)
         #expect(try store.deleteRuns(records: approved).count == 0)
         #expect(try store.fetchRuns(programId: id).count == 1)
+    }
+
+    @Test func trimRunHistoryPreservesExcludedActiveRun() throws {
+        let store = try makeStore()
+        let id = try store.insertProgram(Program(name: "job-active", kind: .oneshot, command: "/bin/true", historyLimit: 1))
+        let activeId = try store.insertRun(RunRecord(programId: id, trigger: .manual, startedAt: Date(timeIntervalSince1970: 1)))
+        _ = try store.insertRun(RunRecord(programId: id, trigger: .manual, startedAt: Date(timeIntervalSince1970: 10), endedAt: Date(timeIntervalSince1970: 11), outcome: .succeeded))
+        _ = try store.insertRun(RunRecord(programId: id, trigger: .manual, startedAt: Date(timeIntervalSince1970: 20), endedAt: Date(timeIntervalSince1970: 21), outcome: .succeeded))
+        _ = try store.trimRunHistory(programId: id, historyLimit: 1, excludingRunId: activeId)
+        let remaining = try store.fetchRuns(programId: id, limit: 10)
+        #expect(remaining.contains { $0.id == activeId })
+    }
+
+    @Test func fetchLatestProblemEventIgnoresInfoAndOldEvents() throws {
+        let store = try makeStore()
+        let now = Date()
+        try store.insertEvent(EventRecord(ts: now.addingTimeInterval(-90_000), level: .error, type: .spawnFailed))
+        try store.insertEvent(EventRecord(ts: now.addingTimeInterval(-60), level: .warn, type: .restartScheduled))
+        try store.insertEvent(EventRecord(ts: now.addingTimeInterval(-10), level: .info, type: .processSpawned))
+        let latest = try store.fetchLatestProblemEvent(since: now.addingTimeInterval(-86_400))
+        #expect(latest?.level == .warn)
+        #expect(latest?.type == .restartScheduled)
     }
 }

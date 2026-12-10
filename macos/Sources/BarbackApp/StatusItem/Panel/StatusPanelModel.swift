@@ -32,9 +32,26 @@ final class StatusPanelModel: ObservableObject {
     weak var windowController: WindowController?
     var onRequestClose: (() -> Void)?
 
-    private var toastTask: Task<Void, Never>?
-    private var cpuSampleTask: Task<Void, Never>?
-    private var clockTask: Task<Void, Never>?
+    private final class TaskHandles: @unchecked Sendable {
+        var toast: Task<Void, Never>?
+        var cpuSample: Task<Void, Never>?
+        var clock: Task<Void, Never>?
+
+        func cancelAll() {
+            clock?.cancel(); clock = nil
+            cpuSample?.cancel(); cpuSample = nil
+            toast?.cancel(); toast = nil
+        }
+    }
+
+    private let tasks = TaskHandles()
+    private enum ClockCadence: Equatable {
+        case backoff   // 1s for live retry countdowns, sampling every 3rd tick
+        case active    // 3s for resource sampling and minute-granular uptimes
+        case idle      // 30s for relative last-run timestamps
+    }
+    private var activeCadence: ClockCadence?
+    private var problemRequestId = UUID()
     /// Wall-clock window the CPU figure is measured over. Long enough that a short burst
     /// isn't rounded away, short enough that the number is there before anyone has finished
     /// reading the row.
@@ -45,7 +62,8 @@ final class StatusPanelModel: ObservableObject {
     /// waiting for a snapshot that only arrives when the timer finally fires.
     private var snapshotReceivedAt = Date()
     /// Longest remaining time seen for the current backoff window, so the hairline has
-    /// something to be a fraction of.
+    /// something to be a fraction of. Maintained strictly inside `$snapshot` updates, never
+    /// mutated during SwiftUI `body` evaluation.
     private var backoffSpan: [Int64: TimeInterval] = [:]
     /// Between `startTicking` and `stopTicking`; the event query only runs while it is set.
     private var isOpen = false
@@ -53,70 +71,111 @@ final class StatusPanelModel: ObservableObject {
     init(appState: AppState, windowController: WindowController?) {
         self.appState = appState
         self.windowController = windowController
+        updateBackoffSpans(for: appState.snapshot.programs)
         // `$snapshot` fires before the property is assigned, so read the value it hands over.
         appState.$snapshot
             .sink { [weak self] snapshot in
                 guard let self else { return }
                 self.snapshotReceivedAt = Date()
+                self.updateBackoffSpans(for: snapshot.programs)
                 if let filter = self.filter, !snapshot.programs.contains(where: filter.matches) {
                     self.filter = nil
                 }
                 self.reconcileSelection(in: snapshot.programs)
-                if self.isOpen { self.fetchRecentProblem() }
+                if self.isOpen {
+                    self.fetchRecentProblem()
+                    self.adjustClockIfNeeded(for: snapshot.programs)
+                }
             }
             .store(in: &cancellables)
     }
 
+    deinit {
+        tasks.cancelAll()
+    }
+
+    private func updateBackoffSpans(for programs: [ProgramSnapshot]) {
+        var activeBackoffIds = Set<Int64>()
+        for snap in programs where snap.serviceState == .backoff {
+            activeBackoffIds.insert(snap.id)
+            if let remaining = snap.backoffRemaining {
+                backoffSpan[snap.id] = max(backoffSpan[snap.id] ?? 0, remaining)
+            }
+        }
+        backoffSpan = backoffSpan.filter { activeBackoffIds.contains($0.key) }
+    }
+
+    private func desiredCadence(for programs: [ProgramSnapshot]) -> ClockCadence {
+        if programs.contains(where: { $0.serviceState == .backoff }) { return .backoff }
+        if programs.contains(where: { $0.isActive && $0.pid != nil }) { return .active }
+        return .idle
+    }
+
+    private func adjustClockIfNeeded(for programs: [ProgramSnapshot]) {
+        let cadence = desiredCadence(for: programs)
+        if cadence != activeCadence {
+            startClock(cadence: cadence)
+        }
+    }
+
     // MARK: - Sampling
 
-    /// Samples CPU/RSS for whatever is showing right now, and starts the panel's clock.
+    /// Samples CPU/RSS for whatever is showing right now, and starts the panel's adaptive clock.
     ///
-    /// Refresh resource samples every three seconds while open; closing cancels all work.
-    ///
-    /// Services display cumulative CPU time, available immediately from the first sample.
-    /// Running one-shots still display CPU%, which needs a second sample over a wall-clock
-    /// window; their row shows "CPU —" until the follow-up sample lands.
+    /// Refresh resource samples every three seconds while active processes are open; uses 1s
+    /// only during live BACKOFF countdowns, and drops to 30s when everything is idle.
     func startTicking() {
         isOpen = true
         fetchRecentProblem()
         tick()
         if appState.snapshot.programs.contains(where: { $0.program.kind == .oneshot && $0.pid != nil }) {
-            cpuSampleTask = Task { [weak self] in
+            tasks.cpuSample?.cancel()
+            tasks.cpuSample = Task { [weak self] in
                 try? await Task.sleep(nanoseconds: Self.cpuWindowNanoseconds)
                 guard !Task.isCancelled else { return }
                 self?.tick()
             }
         }
-        startClock()
+        startClock(cadence: desiredCadence(for: appState.snapshot.programs))
     }
 
-    /// Advances `now` once a second while the panel is on screen.
-    ///
-    /// `backoffRemaining` is frozen at the moment the snapshot was published, and BACKOFF
-    /// publishes nothing while it waits — so without a clock of its own the panel showed a
-    /// countdown and a progress hairline that both sat perfectly still for as long as anyone
-    /// looked at them, which design.md §6.3 explicitly says they shouldn't ("面板按本地时钟
-    /// 推进，不必等定时器到点才更新"). Resource sampling runs every third clock tick.
-    private func startClock() {
-        clockTask = Task { [weak self] in
-            var seconds = 0
+    private func startClock(cadence: ClockCadence) {
+        tasks.clock?.cancel()
+        activeCadence = cadence
+        tasks.clock = Task { [weak self] in
+            var ticks = 0
             while !Task.isCancelled {
-                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                switch cadence {
+                case .backoff:
+                    try? await Task.sleep(for: .seconds(1), tolerance: .milliseconds(100))
+                case .active:
+                    try? await Task.sleep(for: .seconds(3), tolerance: .milliseconds(300))
+                case .idle:
+                    try? await Task.sleep(for: .seconds(30), tolerance: .seconds(3))
+                }
                 guard !Task.isCancelled, let self else { return }
-                self.now = Date()
-                seconds += 1
-                if seconds % 3 == 0 { self.tick() }
+                ticks += 1
+                switch cadence {
+                case .backoff:
+                    if ticks % 3 == 0 {
+                        self.tick()
+                    } else {
+                        self.now = Date()
+                    }
+                case .active:
+                    self.tick()
+                case .idle:
+                    self.now = Date()
+                }
             }
         }
     }
 
     func stopTicking() {
         isOpen = false
-        cpuSampleTask?.cancel()
-        cpuSampleTask = nil
-        clockTask?.cancel()
-        clockTask = nil
-        toastTask?.cancel()
+        activeCadence = nil
+        problemRequestId = UUID()
+        tasks.cancelAll()
         for pid in samples.keys { ProcSampler.clearHistory(pid: pid) }
         samples.removeAll()
     }
@@ -131,7 +190,9 @@ final class StatusPanelModel: ObservableObject {
         for pid in samples.keys where fresh[pid] == nil {
             ProcSampler.clearHistory(pid: pid)
         }
-        samples = fresh
+        if samples != fresh {
+            samples = fresh
+        }
     }
 
     func sample(for snap: ProgramSnapshot) -> ProcSample? {
@@ -150,15 +211,18 @@ final class StatusPanelModel: ObservableObject {
         return parts.joined(separator: " · ")
     }
 
-    /// One indexed read of the newest events, on open and whenever the snapshot moves while
-    /// open — no polling (design.md §1).
+    /// One indexed single-row lookup of the newest problem event, on open and whenever the
+    /// snapshot moves while open — no polling (design.md §1).
     private func fetchRecentProblem() {
+        let token = UUID()
+        problemRequestId = token
         let cutoff = Date().addingTimeInterval(-86_400)
-        appState.supervisor.fetchEvents(limit: 50, programId: nil, level: nil) { events in
-            let problem = events.first { $0.level != .info && $0.ts >= cutoff }
+        appState.supervisor.fetchLatestProblemEvent(since: cutoff) { [weak self] problem in
             Task { @MainActor in
-                guard self.isOpen else { return }
-                self.recentProblem = problem
+                guard let self, self.isOpen, self.problemRequestId == token else { return }
+                if self.recentProblem != problem {
+                    self.recentProblem = problem
+                }
             }
         }
     }
@@ -178,11 +242,10 @@ final class StatusPanelModel: ObservableObject {
         return max(0, published - now.timeIntervalSince(snapshotReceivedAt))
     }
 
-    /// How far through the current backoff wait we are, 0…1.
+    /// How far through the current backoff wait we are, 0…1. Pure read (no state mutation).
     func backoffProgress(for snap: ProgramSnapshot) -> Double {
         guard let remaining = backoffRemaining(for: snap) else { return 0 }
         let span = max(backoffSpan[snap.id] ?? 0, remaining)
-        backoffSpan[snap.id] = span
         guard span > 0 else { return 0 }
         return 1 - (remaining / span)
     }
@@ -348,7 +411,7 @@ final class StatusPanelModel: ObservableObject {
     var navigableIds: [Int64] {
         attentionPrograms.map(\.id)
             + serviceGroups.flatMap { $0.items.map(\.id) }
-            + visiblePrograms(kind: .oneshot).map(\.id)
+            + calmOneshots.map(\.id)
     }
 
     /// Handles a key the panel claims, and reports whether it did. Returning `false` lets the
@@ -382,6 +445,8 @@ final class StatusPanelModel: ObservableObject {
                 searchText = ""
             } else if filter != nil {
                 filter = nil
+            } else if expandedId != nil {
+                expandedId = nil
             } else {
                 close()
             }
@@ -390,9 +455,11 @@ final class StatusPanelModel: ObservableObject {
             break
         }
         // ⌘L / ⌘R reach the two secondary actions people use most without opening the drawer.
-        guard event.modifierFlags.contains(.command), let snap = selectedProgram else { return false }
+        let relevantModifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        guard relevantModifiers == [.command], let snap = selectedProgram else { return false }
         switch event.charactersIgnoringModifiers?.lowercased() {
         case "l":
+            guard snap.program.kind == .service || snap.lastRun != nil else { return false }
             openLog(snap)
             return true
         case "r":
@@ -428,10 +495,14 @@ final class StatusPanelModel: ObservableObject {
         let items: [ProgramSnapshot]
     }
 
-    /// Failing or waiting services, lifted above everything else so a FATAL fifteen rows down
-    /// is not below the fold (StatusStyle.needsAttention).
+    /// Failing or waiting programs (services and failed one-shot commands), lifted above
+    /// everything else so a failure fifteen rows down is not below the fold.
     var attentionPrograms: [ProgramSnapshot] {
-        visiblePrograms(kind: .service).filter(StatusStyle.needsAttention)
+        appState.snapshot.programs.filter { isVisible($0) && StatusStyle.needsAttention($0) }
+    }
+
+    var calmOneshots: [ProgramSnapshot] {
+        visiblePrograms(kind: .oneshot).filter { !StatusStyle.needsAttention($0) }
     }
 
     /// Services are only broken out by group once more than one group is actually in use —
@@ -507,8 +578,8 @@ final class StatusPanelModel: ObservableObject {
 
     private func flash(_ message: String) {
         toast = message
-        toastTask?.cancel()
-        toastTask = Task { [weak self] in
+        tasks.toast?.cancel()
+        tasks.toast = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             guard !Task.isCancelled else { return }
             self?.toast = nil

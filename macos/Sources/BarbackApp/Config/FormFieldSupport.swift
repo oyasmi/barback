@@ -89,14 +89,14 @@ enum CommandHint {
         }
     }
 
-    static func evaluate(command: String, useShell: Bool, directory: String?) -> CommandHint? {
+    static func evaluate(command: String, useShell: Bool, directory: String?, pathEnv: String? = nil) -> CommandHint? {
         let trimmed = command.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
         if useShell { return .shell }
         do {
             let tokens = try ShellLexer.tokenize(trimmed)
             guard let first = tokens.first else { return nil }
-            if let resolved = PathUtil.resolveExecutable(first, directory: directory) {
+            if let resolved = PathUtil.resolveExecutable(first, directory: directory, pathEnv: pathEnv) {
                 return .resolved(resolved)
             }
             return .problem(String(localized: "找不到可执行文件：\(first)"))
@@ -287,6 +287,17 @@ func optionalText(_ binding: Binding<String?>) -> Binding<String> {
     Binding(
         get: { binding.wrappedValue ?? "" },
         set: { binding.wrappedValue = $0.isEmpty ? nil : $0 }
+    )
+}
+
+/// Like `optionalText`, but collapses whitespace-only input to `nil` (for CRON expressions).
+func optionalTrimmedText(_ binding: Binding<String?>) -> Binding<String> {
+    Binding(
+        get: { binding.wrappedValue ?? "" },
+        set: {
+            let trimmed = $0.trimmingCharacters(in: .whitespacesAndNewlines)
+            binding.wrappedValue = trimmed.isEmpty ? nil : $0
+        }
     )
 }
 

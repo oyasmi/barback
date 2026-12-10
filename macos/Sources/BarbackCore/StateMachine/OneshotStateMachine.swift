@@ -19,7 +19,9 @@ public enum OneshotAction: Sendable, Equatable {
     case cancelStopTimer
     case scheduleTimeoutTimer(seconds: Double)
     case cancelTimeoutTimer
-    case sendKill(group: Bool)
+    case sendKill(pid: Int32?, pgid: Int32?, group: Bool)
+    case scheduleStopGrace(seconds: Double)
+    case cancelStopGrace
     case persistLive
     case publishSnapshot
     /// `duration` is computed here from `procStartTime` and the exit event's own timestamp —
@@ -97,6 +99,10 @@ public enum OneshotStateMachine {
         case (.running, .processExited(let code, let signal, let at)):
             actions.append(.cancelTimeoutTimer)
             actions.append(.cancelStopTimer)
+            actions.append(.cancelStopGrace)
+            if (r.stopRequested || r.timedOut), config.killAsGroup, let pgid = r.pgid {
+                actions.append(.sendKill(pid: nil, pgid: pgid, group: true))
+            }
             let outcome: OneshotState
             let runOutcome: RunOutcome
             if r.timedOut {
@@ -127,6 +133,7 @@ public enum OneshotStateMachine {
             actions.append(.publishSnapshot)
 
         case (.running, .timeoutElapsed):
+            guard !r.stopRequested else { break }
             r.timedOut = true
             r.stopRequested = true
             actions.append(.sendSignal(name: config.stopSignal, group: config.stopAsGroup))
@@ -134,7 +141,9 @@ public enum OneshotStateMachine {
             actions.append(.persistLive)
 
         case (.running, .cancel):
+            guard !r.stopRequested else { break }
             r.stopRequested = true
+            actions.append(.cancelTimeoutTimer)
             actions.append(.sendSignal(name: config.stopSignal, group: config.stopAsGroup))
             actions.append(.scheduleStopTimer(seconds: Double(config.stopWaitSeconds)))
             actions.append(.persistLive)
@@ -142,7 +151,8 @@ public enum OneshotStateMachine {
         case (.running, .stopTimerElapsed):
             // SIGKILL escalation looks at `killAsGroup` only — `stopAsGroup` governs the stop
             // *signal*, not the kill that follows when the process ignores it (ex-F14).
-            actions.append(.sendKill(group: config.killAsGroup))
+            actions.append(.sendKill(pid: r.pid, pgid: r.pgid, group: config.killAsGroup))
+            actions.append(.scheduleStopGrace(seconds: 2))
 
         default:
             break

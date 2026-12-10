@@ -129,4 +129,34 @@ struct PanelInteractionTests {
         #expect(model.runs.first?.programId == b.id)
         #expect(model.runs.first?.outcome == .succeeded)
     }
+
+    @Test func failedOneshotAppearsInAttentionOnce() throws {
+        let (state, dir) = try makeState()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let job = Program(id: 1, name: "nightly", kind: .oneshot, command: "/bin/false")
+        state.snapshot = SupervisorSnapshot(programs: [snapshot(job, outcome: .failed)], recoveredCount: 0)
+        let model = StatusPanelModel(appState: state, windowController: nil)
+        #expect(model.attentionPrograms.map(\.id) == [job.id])
+        #expect(model.calmOneshots.isEmpty)
+        #expect(model.navigableIds == [job.id])
+    }
+
+    @Test func escapeCollapsesExpandedDrawerBeforeClosing() throws {
+        let (state, dir) = try makeState()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let svc = Program(id: 1, name: "alpha", kind: .service, command: "/bin/true")
+        state.snapshot = SupervisorSnapshot(programs: [snapshot(svc)], recoveredCount: 0)
+        let model = StatusPanelModel(appState: state, windowController: nil)
+        var closed = false
+        model.onRequestClose = { closed = true }
+        model.expandedId = svc.id
+        let esc = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: 0, context: nil, characters: "\u{1B}", charactersIgnoringModifiers: "\u{1B}",
+            isARepeat: false, keyCode: 53))
+        #expect(model.handleKeyDown(esc))
+        #expect(model.expandedId == nil)
+        #expect(!closed)
+        #expect(model.handleKeyDown(esc))
+        #expect(closed)
+    }
 }

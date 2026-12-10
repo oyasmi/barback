@@ -8,7 +8,8 @@ enum LoginItemManager {
         SMAppService.mainApp.status == .enabled
     }
 
-    static func setEnabled(_ enabled: Bool) {
+    @discardableResult
+    static func setEnabled(_ enabled: Bool) -> Error? {
         do {
             if enabled {
                 if SMAppService.mainApp.status != .enabled {
@@ -19,8 +20,10 @@ enum LoginItemManager {
                     try SMAppService.mainApp.unregister()
                 }
             }
+            return nil
         } catch {
             NSLog("LoginItemManager: \(error)")
+            return error
         }
     }
 }

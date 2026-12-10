@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Darwin)
+import Darwin
+#endif
 
 /// Captures the user's login-shell environment so autostarted (login-item) processes see
 /// the same `PATH` etc. as a Terminal session — the classic "works in Terminal, not at
@@ -42,7 +45,13 @@ public enum EnvironmentSnapshot {
             group.leave()
         }
         guard group.wait(timeout: .now() + 5) == .success else {
+            let pid = task.processIdentifier
             task.terminate()
+            if pid > 0 {
+                // Force-kill a wedged login shell after SIGTERM so its stdout fd closes and
+                // the utility reader thread exits instead of leaking forever.
+                Darwin.kill(pid, SIGKILL)
+            }
             return ProcessInfo.processInfo.environment
         }
         guard let output = String(data: box.data, encoding: .utf8) else {
@@ -51,7 +60,7 @@ public enum EnvironmentSnapshot {
         return parseExportOutput(output)
     }
 
-    /// Parses `export -p` / `export FOO="bar"` lines, filtering volatile shell-only keys.
+    /// Parses `export -p` / `export FOO="bar"` / `export FOO='bar'` lines, filtering volatile shell-only keys.
     static func parseExportOutput(_ output: String) -> [String: String] {
         var result: [String: String] = [:]
         for line in output.components(separatedBy: "\n") {
@@ -61,11 +70,15 @@ public enum EnvironmentSnapshot {
             if trimmed.hasPrefix("declare -x ") { trimmed.removeFirst("declare -x ".count) }
             guard let eq = trimmed.firstIndex(of: "=") else { continue }
             let key = String(trimmed[trimmed.startIndex..<eq])
-            guard !key.hasPrefix("TERM"), !volatileKeys.contains(key) else { continue }
+            guard !key.isEmpty, !key.hasPrefix("TERM"), !volatileKeys.contains(key) else { continue }
             var value = String(trimmed[trimmed.index(after: eq)...])
             if value.hasPrefix("\""), value.hasSuffix("\""), value.count >= 2 {
                 value = String(value.dropFirst().dropLast())
                 value = value.replacingOccurrences(of: "\\\"", with: "\"").replacingOccurrences(of: "\\\\", with: "\\")
+            } else if value.hasPrefix("'"), value.hasSuffix("'"), value.count >= 2 {
+                // zsh `export -p` emits single-quoted values using `'\''` for embedded quotes.
+                value = String(value.dropFirst().dropLast())
+                value = value.replacingOccurrences(of: "'\\''", with: "'")
             }
             result[key] = value
         }

@@ -84,23 +84,50 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         return IconState(filled: snapshot.runningCount > 0, badge: badge)
     }
 
-    func refreshIcon() {
-        let state = iconState(for: appState.snapshot)
-        guard state != lastIcon else { return }
-        lastIcon = state
-        statusItem.button?.image = Self.makeIcon(state)
+    private func accessibilitySummary(for snapshot: SupervisorSnapshot, state: IconState) -> String {
+        switch state.badge {
+        case .failure:
+            return String(localized: "Barback · 需要处理")
+        case .busy:
+            return String(localized: "Barback · 执行中")
+        case .stopped:
+            return String(localized: "Barback · 有服务已停止")
+        case nil:
+            return snapshot.runningCount > 0
+                ? String(localized: "Barback · \(snapshot.runningCount) 个运行中")
+                : "Barback"
+        }
     }
 
-    private static func makeIcon(_ state: IconState) -> NSImage? {
-        guard let glass = NSImage(systemSymbolName: state.filled ? "wineglass.fill" : "wineglass",
-                                  accessibilityDescription: "Barback") else { return nil }
-        guard let badge = state.badge else {
-            glass.isTemplate = true
-            return glass
+    func refreshIcon() {
+        let state = iconState(for: appState.snapshot)
+        let summary = accessibilitySummary(for: appState.snapshot, state: state)
+        statusItem.button?.toolTip = summary
+        guard state != lastIcon else {
+            statusItem.button?.image?.accessibilityDescription = summary
+            return
         }
+        lastIcon = state
+        statusItem.button?.image = Self.makeIcon(state, accessibilityDescription: summary)
+    }
 
+    private static func makeIcon(_ state: IconState, accessibilityDescription: String) -> NSImage? {
+        guard let glass = NSImage(systemSymbolName: state.filled ? "wineglass.fill" : "wineglass",
+                                  accessibilityDescription: accessibilityDescription) else { return nil }
         let dot: CGFloat = 6
         let size = NSSize(width: glass.size.width + 2, height: glass.size.height)
+        guard let badge = state.badge else {
+            // Keep identical width with and without a badge so neighbouring menu-bar items
+            // never shift horizontally when status changes.
+            let image = NSImage(size: size, flipped: false) { _ in
+                glass.draw(in: NSRect(origin: .zero, size: glass.size))
+                return true
+            }
+            image.isTemplate = true
+            image.accessibilityDescription = accessibilityDescription
+            return image
+        }
+
         let badgeRect = NSRect(x: size.width - dot, y: 0, width: dot, height: dot)
         // A colour badge means the image can't be a template, so the glass has to be inked by
         // hand. The handler runs at draw time with the button's appearance current, so
@@ -120,8 +147,15 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
             switch badge {
             case .failure:
+                // Distinct warning triangle shape in addition to red colour so failures remain
+                // distinguishable from `.busy` without relying on hue alone.
                 NSColor.systemRed.setFill()
-                NSBezierPath(ovalIn: badgeRect).fill()
+                let triangle = NSBezierPath()
+                triangle.move(to: NSPoint(x: badgeRect.midX, y: badgeRect.maxY + 0.5))
+                triangle.line(to: NSPoint(x: badgeRect.maxX + 0.5, y: badgeRect.minY))
+                triangle.line(to: NSPoint(x: badgeRect.minX - 0.5, y: badgeRect.minY))
+                triangle.close()
+                triangle.fill()
             case .busy:
                 NSColor.systemBlue.setFill()
                 NSBezierPath(ovalIn: badgeRect).fill()
@@ -134,7 +168,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             return true
         }
         image.isTemplate = isTemplate
-        image.accessibilityDescription = "Barback"
+        image.accessibilityDescription = accessibilityDescription
         return image
     }
 
@@ -156,6 +190,14 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             return
         }
         guard let button = statusItem.button else { return }
+
+        // Tear down any previous popover/monitor before replacing them (guards rapid reopen
+        // races where `popoverDidClose` has not yet fired for the outgoing popover).
+        removeKeyMonitor()
+        panelModel?.stopTicking()
+        panelModel = nil
+        popover?.contentViewController = nil
+        popover = nil
 
         let model = StatusPanelModel(appState: appState, windowController: windowController)
         model.onRequestClose = { [weak self] in self?.closePanel() }
@@ -179,7 +221,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         appState.supervisor.reconcileNow()
     }
 
-    private func closePanel() {
+    func closePanel() {
         popover?.performClose(nil)
     }
 

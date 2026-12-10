@@ -219,4 +219,11 @@ struct ServiceStateMachineTests {
         let (r2, _) = ServiceStateMachine.reduce(runtime: justOutside, event: .processExited(code: 1, signal: nil, at: anchor), config: config, now: anchor)
         #expect(r2.state == .starting) // the stale timestamp fell outside the window and was pruned
     }
+
+    @Test func stopFromStartingCancelsStartTimer() {
+        let runtime = ServiceRuntime(state: .starting, pid: 42, pgid: 42)
+        let (r, actions) = ServiceStateMachine.reduce(runtime: runtime, event: .stop, config: program(autorestart: .never))
+        #expect(r.state == .stopping)
+        #expect(actions.contains(.cancelStartTimer))
+    }
 }

@@ -1,13 +1,15 @@
+import AppKit
 import SwiftUI
 import BarbackCore
+import UserNotifications
 
 /// A single-page preferences sheet (design.md §6.6, APP-6). There are few enough settings
 /// that three tabs hid two thirds of them behind a click for no gain, so 通用 / 通知 / 维护
 /// are stacked as sections of one grouped form.
 struct PreferencesWindowView: View {
-    @ObservedObject var appState: AppState
+    let appState: AppState
     /// 「立即重启」 after a language change; quits through the normal termination path.
-    let onRelaunch: () -> Void
+    let onRelaunch: @MainActor @Sendable () -> Void
     @AppStorage(Preferences.Key.menuDensity) private var menuDensity = MenuDensity.normal.rawValue
     @AppStorage(Preferences.Key.notifyFatal) private var notifyFatal = true
     @AppStorage(Preferences.Key.notifyRestart) private var notifyRestart = true
@@ -15,6 +17,9 @@ struct PreferencesWindowView: View {
     @AppStorage(Preferences.Key.debounceMinutes) private var debounceMinutes = 10
     @AppStorage(Preferences.Key.logFontSize) private var logFontSize = 11.0
     @State private var loginItemEnabled = LoginItemManager.isRegistered
+    @State private var loginItemError: String?
+    @State private var notificationAuth: UNAuthorizationStatus = .notDetermined
+    @State private var isRefreshingEnv = false
     @State private var snapshotRefreshedAt: Date?
     @State private var language = AppLanguage.stored
     /// The choice resolves to a language other than the one this process launched with.
@@ -50,7 +55,12 @@ struct PreferencesWindowView: View {
                     }
                 }
                 Toggle("开机自动启动 Barback", isOn: $loginItemEnabled)
-                    .onChange(of: loginItemEnabled) { _, newValue in LoginItemManager.setEnabled(newValue) }
+                    .onChange(of: loginItemEnabled) { _, newValue in
+                        if let error = LoginItemManager.setEnabled(newValue) {
+                            loginItemEnabled = LoginItemManager.isRegistered
+                            loginItemError = error.localizedDescription
+                        }
+                    }
                 LabeledContent("面板密度") {
                     Picker("", selection: $menuDensity) {
                         Text("正常").tag(MenuDensity.normal.rawValue)
@@ -75,9 +85,25 @@ struct PreferencesWindowView: View {
             }
 
             Section {
+                if Bundle.main.bundleIdentifier != nil && notificationAuth == .denied && !notificationsOff {
+                    HStack(spacing: 8) {
+                        Text("系统通知权限已关闭，请前往系统设置开启。")
+                            .font(.caption)
+                            .foregroundStyle(.orange)
+                        Spacer()
+                        Button("打开系统设置") {
+                            if let url = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension") {
+                                NSWorkspace.shared.open(url)
+                            }
+                        }
+                    }
+                }
                 Toggle("服务失败（进入 FATAL、停止超时）", isOn: $notifyFatal)
+                    .onChange(of: notifyFatal) { _, on in if on { requestNotificationAuthIfNeeded() } }
                 Toggle("非预期退出并自动重启", isOn: $notifyRestart)
+                    .onChange(of: notifyRestart) { _, on in if on { requestNotificationAuthIfNeeded() } }
                 Toggle("一次性命令执行完成", isOn: $notifyOneshot)
+                    .onChange(of: notifyOneshot) { _, on in if on { requestNotificationAuthIfNeeded() } }
                 LabeledContent("服务通知去抖") {
                     Stepper(value: $debounceMinutes, in: 1...60) {
                         Text("\(debounceMinutes) 分钟").monospacedDigit()
@@ -98,10 +124,17 @@ struct PreferencesWindowView: View {
             Section {
                 LabeledContent("登录环境快照") {
                     HStack(spacing: 8) {
-                        Button("重新抓取") {
-                            appState.supervisor.refreshEnvironmentSnapshot()
-                            snapshotRefreshedAt = Date()
+                        Button(isRefreshingEnv ? String(localized: "抓取中…") : String(localized: "重新抓取")) {
+                            guard !isRefreshingEnv else { return }
+                            isRefreshingEnv = true
+                            appState.supervisor.refreshEnvironmentSnapshot {
+                                Task { @MainActor in
+                                    isRefreshingEnv = false
+                                    snapshotRefreshedAt = Date()
+                                }
+                            }
                         }
+                        .disabled(isRefreshingEnv)
                         if let snapshotRefreshedAt {
                             Text("已于 \(Self.timeFormatter.string(from: snapshotRefreshedAt)) 更新")
                                 .font(.caption)
@@ -110,7 +143,7 @@ struct PreferencesWindowView: View {
                     }
                 }
                 LabeledContent("数据库备份") {
-                    Button("在访达中打开") {
+                    Button("在 Finder 中显示") {
                         NSWorkspace.shared.open(URL(fileURLWithPath: AppPaths.backupsDir))
                     }
                 }
@@ -124,6 +157,32 @@ struct PreferencesWindowView: View {
         }
         .formStyle(.grouped)
         .frame(minWidth: 460)
+        .onAppear {
+            loginItemEnabled = LoginItemManager.isRegistered
+            refreshNotificationAuth()
+        }
+        .alert("无法更改开机自动启动", isPresented: Binding(
+            get: { loginItemError != nil }, set: { if !$0 { loginItemError = nil } }
+        )) {
+            Button("好", role: .cancel) { loginItemError = nil }
+        } message: { Text(loginItemError ?? "") }
+    }
+
+    private func refreshNotificationAuth() {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        Task { @MainActor in
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            notificationAuth = settings.authorizationStatus
+        }
+    }
+
+    private func requestNotificationAuthIfNeeded() {
+        guard Bundle.main.bundleIdentifier != nil, notificationAuth == .notDetermined else { return }
+        Task { @MainActor in
+            _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
+            let settings = await UNUserNotificationCenter.current().notificationSettings()
+            notificationAuth = settings.authorizationStatus
+        }
     }
 
     private static let timeFormatter: DateFormatter = {

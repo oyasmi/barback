@@ -164,31 +164,19 @@ struct StatusPanelView: View {
         let attention = model.attentionPrograms
         let groups = model.serviceGroups
         let calmCount = groups.reduce(0) { $0 + $1.items.count }
-        let oneshots = model.visiblePrograms(kind: .oneshot)
+        let oneshots = model.calmOneshots
+        let totalVisible = attention.count + calmCount + oneshots.count
         return ScrollViewReader { proxy in
             ScrollView(.vertical) {
-                LazyVStack(alignment: .leading, spacing: 2) {
-                    if attention.isEmpty && groups.isEmpty && oneshots.isEmpty {
-                        noMatches
-                    }
-                    if !attention.isEmpty {
-                        sectionHeader(title: String(localized: "需要处理"), count: attention.count,
-                                      tint: attention.contains(where: { $0.serviceState == .fatal })
-                                          ? StatusStyle.failure : StatusStyle.transitioning)
-                        ForEach(attention) { row(for: $0) }
-                    }
-                    if !groups.isEmpty {
-                        sectionHeader(title: String(localized: "服务"), count: calmCount)
-                        ForEach(groups, id: \.title) { group in
-                            if groups.count > 1 {
-                                groupHeader(group.title, count: group.items.count)
-                            }
-                            ForEach(group.items) { row(for: $0) }
+                Group {
+                    if totalVisible <= 24 {
+                        VStack(alignment: .leading, spacing: 2) {
+                            listRows(attention: attention, groups: groups, calmCount: calmCount, oneshots: oneshots)
                         }
-                    }
-                    if !oneshots.isEmpty {
-                        sectionHeader(title: String(localized: "一次性命令"), count: oneshots.count)
-                        ForEach(oneshots) { row(for: $0) }
+                    } else {
+                        LazyVStack(alignment: .leading, spacing: 2) {
+                            listRows(attention: attention, groups: groups, calmCount: calmCount, oneshots: oneshots)
+                        }
                     }
                 }
                 .padding(.horizontal, 9)
@@ -205,6 +193,33 @@ struct StatusPanelView: View {
                 guard let id else { return }
                 withAnimation(.easeOut(duration: 0.12)) { proxy.scrollTo(id, anchor: .center) }
             }
+        }
+    }
+
+    @ViewBuilder
+    private func listRows(attention: [ProgramSnapshot], groups: [StatusPanelModel.ServiceGroup],
+                          calmCount: Int, oneshots: [ProgramSnapshot]) -> some View {
+        if attention.isEmpty && groups.isEmpty && oneshots.isEmpty {
+            noMatches
+        }
+        if !attention.isEmpty {
+            sectionHeader(title: String(localized: "需要处理"), count: attention.count,
+                          tint: attention.contains(where: { $0.serviceState == .fatal || $0.hasOneshotProblem })
+                              ? StatusStyle.failure : StatusStyle.transitioning)
+            ForEach(attention) { row(for: $0) }
+        }
+        if !groups.isEmpty {
+            sectionHeader(title: String(localized: "服务"), count: calmCount)
+            ForEach(groups, id: \.title) { group in
+                if groups.count > 1 {
+                    groupHeader(group.title, count: group.items.count)
+                }
+                ForEach(group.items) { row(for: $0) }
+            }
+        }
+        if !oneshots.isEmpty {
+            sectionHeader(title: String(localized: "一次性命令"), count: oneshots.count)
+            ForEach(oneshots) { row(for: $0) }
         }
     }
 

@@ -13,6 +13,7 @@ public enum ProgramSaveError: Error, Sendable, Equatable {
 /// ever sees immutable `SupervisorSnapshot`s posted to the main queue.
 public final class Supervisor: @unchecked Sendable {
     public let queue = DispatchQueue(label: "barback.core")
+    private let ioQueue = DispatchQueue(label: "barback.io", qos: .utility)
     private let store: Store
     private let logsDir: String
     private let exitWatcher: ExitWatcher
@@ -28,7 +29,9 @@ public final class Supervisor: @unchecked Sendable {
     private var stopTimers: [Int64: DispatchSourceTimer] = [:]
     private var stopGraceTimers: [Int64: DispatchSourceTimer] = [:]
     private var timeoutTimers: [Int64: DispatchSourceTimer] = [:]
-    private var backoffEndDates: [Int64: Date] = [:]
+    /// Monotonic uptime deadline for each BACKOFF service so sleep and wall-clock steps
+    /// never distort the remaining countdown.
+    private var backoffEndUptime: [Int64: TimeInterval] = [:]
     private var isOwnChild: [Int64: Bool] = [:]
     /// Programs whose runtime-affecting config changed while they were running, so the live
     /// process no longer matches what is on disk (design.md §5 「运行时字段」). Cleared the
@@ -40,9 +43,16 @@ public final class Supervisor: @unchecked Sendable {
     /// Programs mid-delete: the row stays in `programs` (so in-flight events still resolve
     /// normally) until the stop it kicked off actually finishes, then `checkPendingDeletion`
     /// runs the completion (design.md §3.7 — deleting a running program must not orphan it).
-    private var pendingDeletions: [Int64: () -> Void] = [:]
-    private var logRotationTimer: DispatchSourceTimer?
-    private var livenessTimer: DispatchSourceTimer?
+    private var pendingDeletions: [Int64: @Sendable () -> Void] = [:]
+    /// Single demand-driven maintenance timer (liveness backstop + size-based log rotation),
+    /// armed only while at least one managed process is active and awake.
+    private var maintenanceTimer: DispatchSourceTimer?
+    private var inFlightRotationIds: Set<Int64> = []
+    private var isAsleep = false
+    /// Held only while CRON schedules or active transition/timeout/backoff/stop timers exist
+    /// so App Nap does not delay wall-clock CRON triggers beyond their 60s window, while still
+    /// allowing idle system sleep.
+    private var activityToken: (any NSObjectProtocol)?
     lazy var cronScheduler = CronScheduler(queue: queue) { [weak self] id in
         guard let self, self.pendingDeletions[id] == nil,
               let program = self.programs[id], program.kind == .oneshot, program.enabled else { return }
@@ -72,6 +82,19 @@ public final class Supervisor: @unchecked Sendable {
         self.exitWatcher = ExitWatcher(queue: queue)
     }
 
+    deinit {
+        maintenanceTimer?.cancel()
+        terminationTimeoutTimer?.cancel()
+        for timer in startTimers.values { timer.cancel() }
+        for timer in backoffTimers.values { timer.cancel() }
+        for timer in stopTimers.values { timer.cancel() }
+        for timer in stopGraceTimers.values { timer.cancel() }
+        for timer in timeoutTimers.values { timer.cancel() }
+        if let token = activityToken {
+            ProcessInfo.processInfo.endActivity(token)
+        }
+    }
+
     // MARK: - Startup
 
     /// Loads config, recovers crashed processes, then autostarts (design.md §3.7).
@@ -99,8 +122,7 @@ public final class Supervisor: @unchecked Sendable {
             // concern above is about re-launching processes that may still be alive.
             refreshCronSchedules()
             publishSnapshot()
-            scheduleLogRotationCheck()
-            scheduleLivenessReconcile()
+            updateBackgroundScheduling()
         }
     }
 
@@ -131,14 +153,22 @@ public final class Supervisor: @unchecked Sendable {
         return captured
     }
 
-    public func refreshEnvironmentSnapshot() {
-        queue.async { [self] in
+    public func refreshEnvironmentSnapshot(completion: (@Sendable () -> Void)? = nil) {
+        DispatchQueue.global(qos: .utility).async { [weak self] in
             let captured = EnvironmentSnapshot.capture()
-            baseEnvironment = captured
-            if let data = try? JSONEncoder().encode(captured), let json = String(data: data, encoding: .utf8) {
-                try? store.setSetting("env_snapshot", json)
+            self?.queue.async { [weak self] in
+                guard let self else { return }
+                self.baseEnvironment = captured
+                if let data = try? JSONEncoder().encode(captured), let json = String(data: data, encoding: .utf8) {
+                    try? self.store.setSetting("env_snapshot", json)
+                }
+                completion?()
             }
         }
+    }
+
+    public func fetchBasePath(completion: @escaping @Sendable (String?) -> Void) {
+        queue.async { completion(self.baseEnvironment["PATH"]) }
     }
 
     private func recoverFromCrashIfNeeded() {
@@ -155,8 +185,9 @@ public final class Supervisor: @unchecked Sendable {
             }
             let alive = ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime)
             if alive {
-                adoptSurvivingProcess(program: program, live: live)
-                recoveredCount += 1
+                if adoptSurvivingProcess(program: program, live: live) {
+                    recoveredCount += 1
+                }
             } else {
                 handleUnknownOutcome(program: program, live: live)
             }
@@ -166,8 +197,8 @@ public final class Supervisor: @unchecked Sendable {
         }
     }
 
-    private func adoptSurvivingProcess(program: Program, live: LiveRecord) {
-        guard let pid = live.pid else { return }
+    private func adoptSurvivingProcess(program: Program, live: LiveRecord) -> Bool {
+        guard let pid = live.pid, let startTime = live.procStartTime else { return false }
         // `currentRunId` used to only ever get set by `spawnService`/`spawnOneshot` in this
         // same process — an adopted survivor's run row (created by the crashed instance)
         // never got a slot here, so it never got finalized when the process later actually
@@ -175,9 +206,22 @@ public final class Supervisor: @unchecked Sendable {
         if let runId = live.runId {
             currentRunId[program.id] = runId
         }
+        if live.needsRestart {
+            needsRestartIds.insert(program.id)
+        }
         isOwnChild[program.id] = false
         exitWatcher.register(pid: pid, isOwnChild: false) { [weak self] status in
-            self?.handleProcessExited(programId: program.id, status: status)
+            self?.handleProcessExited(programId: program.id, pid: pid, status: status)
+        }
+        // Close the narrow race where the adopted process exited between `verifyAlive` and
+        // `exitWatcher.register` (in which case kqueue will never deliver NOTE_EXIT).
+        guard ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) else {
+            exitWatcher.unregister(pid: pid)
+            currentRunId.removeValue(forKey: program.id)
+            isOwnChild.removeValue(forKey: program.id)
+            needsRestartIds.remove(program.id)
+            handleUnknownOutcome(program: program, live: live)
+            return false
         }
         switch program.kind {
         case .service:
@@ -197,7 +241,9 @@ public final class Supervisor: @unchecked Sendable {
                 // The original stop timer died with the crashed process; re-send the signal
                 // and restart the wait from scratch rather than leaving it stuck in STOPPING
                 // with nothing left to ever escalate it to KILL.
-                ProcessHost.signal(pid: pid, pgid: live.pgid, name: program.stopSignal, asGroup: program.stopAsGroup)
+                if canSafelySignal(programId: program.id, pid: pid, procStartTime: startTime) {
+                    ProcessHost.signal(pid: pid, pgid: live.pgid, name: program.stopSignal, asGroup: program.stopAsGroup)
+                }
                 scheduleTimer(\.stopTimers, id: program.id, seconds: Double(program.stopWaitSeconds)) { [weak self] in
                     self?.dispatchServiceEvent(programId: program.id, event: .stopTimerElapsed)
                 }
@@ -206,22 +252,24 @@ public final class Supervisor: @unchecked Sendable {
             var runtime = OneshotRuntime(state: .running, pid: live.pid, pgid: live.pgid, procStartTime: live.procStartTime)
             runtime.stopRequested = live.stopRequested
             oneshotRuntimes[program.id] = runtime
-            if live.stopRequested, let pid = live.pid {
+            if live.stopRequested {
                 // A stop (manual cancel or a timeout that already fired) was in flight when
                 // Barback crashed — the original stop timer died with it, exactly like a
                 // service's `wasStopping` case just above. Re-send the signal and restart the
                 // wait from scratch rather than resuming the timeout budget on a one-shot that
                 // was already on its way out (R09).
-                ProcessHost.signal(pid: pid, pgid: live.pgid, name: program.stopSignal, asGroup: program.stopAsGroup)
+                if canSafelySignal(programId: program.id, pid: pid, procStartTime: startTime) {
+                    ProcessHost.signal(pid: pid, pgid: live.pgid, name: program.stopSignal, asGroup: program.stopAsGroup)
+                }
                 scheduleTimer(\.stopTimers, id: program.id, seconds: Double(program.stopWaitSeconds)) { [weak self] in
                     self?.dispatchOneshotEvent(programId: program.id, event: .stopTimerElapsed)
                 }
-            } else if program.timeoutSeconds > 0, let procStartTime = live.procStartTime {
+            } else if program.timeoutSeconds > 0 {
                 // design.md §3.7 step 3: a recovered one-shot must resume its timeout, not run
                 // forever unwatched — `procStartTime` is the OS's own record of when it
                 // actually started, so the remaining budget survives a crash exactly like a
                 // normal run's would (ex-F42).
-                let elapsed = Date().timeIntervalSince1970 - procStartTime
+                let elapsed = Date().timeIntervalSince1970 - startTime
                 let remaining = max(0, Double(program.timeoutSeconds) - elapsed)
                 scheduleTimer(\.timeoutTimers, id: program.id, seconds: remaining) { [weak self] in
                     self?.dispatchOneshotEvent(programId: program.id, event: .timeoutElapsed)
@@ -229,6 +277,7 @@ public final class Supervisor: @unchecked Sendable {
             }
         }
         persistLive(programId: program.id)
+        return true
     }
 
     private func handleUnknownOutcome(program: Program, live: LiveRecord) {
@@ -239,6 +288,7 @@ public final class Supervisor: @unchecked Sendable {
             // (design.md §3.7 step 4/5), rather than leaving `ended_at` NULL forever the way
             // this path used to (ex-F31).
             try? store.finalizeRun(id: runId, endedAt: Date(), exitCode: nil, termSignal: nil, outcome: .unknown)
+            refreshLastRun(programId: program.id)
         }
         switch program.kind {
         case .service:
@@ -393,6 +443,7 @@ public final class Supervisor: @unchecked Sendable {
                     programs[saved.id] = saved
                     if let old, runtimeFieldsChanged(old, saved), isRunning(saved.id) {
                         needsRestartIds.insert(saved.id)
+                        persistLive(programId: saved.id)
                     }
                     // The default log path is derived from the name, so without this a rename
                     // silently abandoned the program's whole log history and started a new,
@@ -418,13 +469,15 @@ public final class Supervisor: @unchecked Sendable {
     /// program the user never touched.
     public func reorderPrograms(orderedIds: [Int64], completion: @escaping @Sendable () -> Void) {
         queue.async { [self] in
-            for (index, id) in orderedIds.enumerated() {
-                let newPriority = (index + 1) * 10
-                guard var program = programs[id], program.priority != newPriority else { continue }
-                program.priority = newPriority
-                program.updatedAt = Date()
-                try? store.updateProgram(program)
-                programs[id] = program
+            try? store.inTransaction {
+                for (index, id) in orderedIds.enumerated() {
+                    let newPriority = (index + 1) * 10
+                    guard var program = programs[id], program.priority != newPriority else { continue }
+                    program.priority = newPriority
+                    program.updatedAt = Date()
+                    try store.updateProgram(program)
+                    programs[id] = program
+                }
             }
             try? backupConfig()
             publishSnapshot()
@@ -459,7 +512,7 @@ public final class Supervisor: @unchecked Sendable {
         }
     }
 
-    private func finishDelete(id: Int64, completion: (() -> Void)?) {
+    private func finishDelete(id: Int64, completion: (@Sendable () -> Void)?) {
         // Defensive: in the ordinary stop-then-delete path the exit source has already
         // self-unregistered by the time `finishDelete` runs (`ExitWatcher.handleExit`
         // unregisters before invoking its callback), but the stop-grace force-clear path can
@@ -476,10 +529,6 @@ public final class Supervisor: @unchecked Sendable {
         let deletedName = programs[id]?.name
         let usedDefaultLogPath = programs[id]?.logPath == nil
         try? store.deleteProgram(id: id)
-        removeRunOutputFiles(runLogPaths)
-        if let deletedName, usedDefaultLogPath {
-            LogManager.removeServiceLogs(name: deletedName, logsDir: logsDir)
-        }
         programs.removeValue(forKey: id)
         refreshCronSchedules()
         lastRuns.removeValue(forKey: id)
@@ -488,7 +537,7 @@ public final class Supervisor: @unchecked Sendable {
         needsRestartIds.remove(id)
         currentRunId.removeValue(forKey: id)
         isOwnChild.removeValue(forKey: id)
-        backoffEndDates.removeValue(forKey: id)
+        backoffEndUptime.removeValue(forKey: id)
         pendingRestartAfterStop.remove(id)
         cancelTimer(\.startTimers, id: id)
         cancelTimer(\.backoffTimers, id: id)
@@ -499,8 +548,16 @@ public final class Supervisor: @unchecked Sendable {
         // who only ever deletes programs (never edits or reorders) could have zero config
         // backups to fall back on if the database were then lost (design.md §8.1, R15).
         try? backupConfig()
+        updateBackgroundScheduling()
         publishSnapshot()
-        completion?()
+        let logsDir = self.logsDir
+        ioQueue.async { [weak self] in
+            self?.removeRunOutputFiles(runLogPaths)
+            if let deletedName, usedDefaultLogPath {
+                LogManager.removeServiceLogs(name: deletedName, logsDir: logsDir)
+            }
+            completion?()
+        }
     }
 
     private func checkPendingDeletion(programId: Int64) {
@@ -530,32 +587,34 @@ public final class Supervisor: @unchecked Sendable {
     public func importPrograms(_ drafts: [Program], completion: @escaping @Sendable ([Program]) -> Void) {
         queue.async { [self] in
             var saved: [Program] = []
-            for var draft in drafts {
-                var existing = Set(programs.values.map(\.name))
-                var name = draft.name
-                var suffix = 2
-                // `draft.name` is already ≤64 chars (`Program.namePattern`), but appending
-                // `-N` to a name already at that limit used to push it past it — silently
-                // saving a program whose own name failed the validator it was never actually
-                // run through here (R12). Truncating the base before appending keeps the
-                // final result within bounds without changing the suffix itself.
-                while existing.contains(name) {
-                    let suffixText = "-\(suffix)"
-                    let base = String(draft.name.prefix(64 - suffixText.count))
-                    name = base + suffixText
-                    suffix += 1
-                }
-                draft.name = name
-                existing.insert(name)
-                if let id = try? store.insertProgram(draft) {
-                    draft.id = id
-                    programs[id] = draft
-                    if draft.kind == .service {
-                        serviceRuntimes[id] = ServiceRuntime()
-                    } else {
-                        oneshotRuntimes[id] = OneshotRuntime()
+            var existing = Set(programs.values.map(\.name))
+            try? store.inTransaction {
+                for var draft in drafts {
+                    var name = draft.name
+                    var suffix = 2
+                    // `draft.name` is already ≤64 chars (`Program.namePattern`), but appending
+                    // `-N` to a name already at that limit used to push it past it — silently
+                    // saving a program whose own name failed the validator it was never actually
+                    // run through here (R12). Truncating the base before appending keeps the
+                    // final result within bounds without changing the suffix itself.
+                    while existing.contains(name) {
+                        let suffixText = "-\(suffix)"
+                        let base = String(draft.name.prefix(64 - suffixText.count))
+                        name = base + suffixText
+                        suffix += 1
                     }
-                    saved.append(draft)
+                    draft.name = name
+                    existing.insert(name)
+                    if let id = try? store.insertProgram(draft) {
+                        draft.id = id
+                        programs[id] = draft
+                        if draft.kind == .service {
+                            serviceRuntimes[id] = ServiceRuntime()
+                        } else {
+                            oneshotRuntimes[id] = OneshotRuntime()
+                        }
+                        saved.append(draft)
+                    }
                 }
             }
             try? store.insertEvent(EventRecord(level: .info, type: .imported, detailJSON: "{\"count\":\(saved.count)}"))
@@ -593,16 +652,17 @@ public final class Supervisor: @unchecked Sendable {
         case .cancelStartTimer:
             cancelTimer(\.startTimers, id: programId)
         case .scheduleBackoffTimer(let seconds):
-            backoffEndDates[programId] = Date().addingTimeInterval(seconds)
+            backoffEndUptime[programId] = ProcessInfo.processInfo.systemUptime + seconds
             scheduleTimer(\.backoffTimers, id: programId, seconds: seconds) { [weak self] in
-                self?.backoffEndDates.removeValue(forKey: programId)
+                self?.backoffEndUptime.removeValue(forKey: programId)
                 self?.dispatchServiceEvent(programId: programId, event: .backoffElapsed)
             }
         case .cancelBackoffTimer:
             cancelTimer(\.backoffTimers, id: programId)
-            backoffEndDates.removeValue(forKey: programId)
+            backoffEndUptime.removeValue(forKey: programId)
         case .sendSignal(let name, let group):
-            if let runtime = serviceRuntimes[programId], let pid = runtime.pid {
+            if let runtime = serviceRuntimes[programId], let pid = runtime.pid,
+               canSafelySignal(programId: programId, pid: pid, procStartTime: runtime.procStartTime) {
                 ProcessHost.signal(pid: pid, pgid: runtime.pgid, name: name, asGroup: group)
             }
         case .scheduleStopTimer(let seconds):
@@ -623,7 +683,10 @@ public final class Supervisor: @unchecked Sendable {
             // — without this branch the sweep was silently skipped whenever `pid` was nil,
             // leaving TERM-ignoring descendants running with the panel showing STOPPED.
             if let pid {
-                ProcessHost.sendKill(pid: pid, pgid: pgid, asGroup: group)
+                let startTime = serviceRuntimes[programId]?.procStartTime
+                if canSafelySignal(programId: programId, pid: pid, procStartTime: startTime) {
+                    ProcessHost.sendKill(pid: pid, pgid: pgid, asGroup: group)
+                }
             } else if group, let pgid {
                 ProcessHost.sendKill(pid: pgid, pgid: pgid, asGroup: true)
             }
@@ -632,9 +695,13 @@ public final class Supervisor: @unchecked Sendable {
                 guard let self else { return }
                 if let runtime = self.serviceRuntimes[programId], runtime.state == .stopping {
                     // Timed out even after KILL; force-clear so we don't get stuck.
+                    if let pid = runtime.pid {
+                        self.exitWatcher.unregister(pid: pid)
+                    }
                     var r = runtime
                     r.state = .stopped
                     r.pid = nil
+                    r.pgid = nil
                     self.serviceRuntimes[programId] = r
                     // This bypasses the reducer entirely, so — like the two follow-ups noted
                     // below — it also has to repeat `.finalizeRun` itself: without it the run
@@ -706,9 +773,17 @@ public final class Supervisor: @unchecked Sendable {
                     name: program.name, logsDir: logsDir, mergeStderr: program.logMergeStderr,
                     explicitOutPath: program.logPath, explicitErrPath: program.logStderrPath
                 )
-                _ = try? LogManager.rotateIfNeeded(path: paths.out, maxBytes: program.logMaxBytes, backups: program.logBackups, force: true)
-                if paths.err != paths.out {
-                    _ = try? LogManager.rotateIfNeeded(path: paths.err, maxBytes: program.logMaxBytes, backups: program.logBackups, force: true)
+                do {
+                    var rotated = try LogManager.rotateByRename(path: paths.out, backups: program.logBackups)
+                    if paths.err != paths.out {
+                        rotated = (try LogManager.rotateByRename(path: paths.err, backups: program.logBackups)) || rotated
+                    }
+                    if rotated {
+                        try? store.insertEvent(EventRecord(level: .info, programId: program.id, type: .logRotated))
+                    }
+                } catch {
+                    let json = (try? JSONSerialization.data(withJSONObject: ["error": describe(error)])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+                    try? store.insertEvent(EventRecord(level: .error, programId: program.id, type: .logWriteFailed, detailJSON: json))
                 }
             }
             let fds = try LogManager.openServiceLogs(
@@ -734,8 +809,9 @@ public final class Supervisor: @unchecked Sendable {
                 errFD: fds.errFD
             )
             isOwnChild[program.id] = true
-            exitWatcher.register(pid: spawned.pid, isOwnChild: true) { [weak self] status in
-                self?.handleProcessExited(programId: program.id, status: status)
+            let spawnedPid = spawned.pid
+            exitWatcher.register(pid: spawnedPid, isOwnChild: true) { [weak self] status in
+                self?.handleProcessExited(programId: program.id, pid: spawnedPid, status: status)
             }
             dispatchServiceEvent(programId: program.id, event: .spawnSucceeded(pid: spawned.pid, pgid: spawned.pgid, procStartTime: spawned.startTime, at: Date()))
         } catch {
@@ -757,16 +833,25 @@ public final class Supervisor: @unchecked Sendable {
         (error as? LocalizedError)?.errorDescription ?? "\(error)"
     }
 
-    private func handleProcessExited(programId: Int64, status: ExitStatus) {
+    private func canSafelySignal(programId: Int64, pid: Int32, procStartTime: Double?) -> Bool {
+        if isOwnChild[programId] == true { return true }
+        guard let procStartTime else { return false }
+        return ProcessHost.verifyAlive(pid: pid, expectedStartTime: procStartTime)
+    }
+
+    private func handleProcessExited(programId: Int64, pid: Int32, status: ExitStatus) {
         guard let program = programs[programId] else { return }
         if program.kind == .service {
+            guard serviceRuntimes[programId]?.pid == pid else { return }
             dispatchServiceEvent(programId: programId, event: .processExited(code: status.code, signal: status.signal, at: Date()))
         } else {
+            guard oneshotRuntimes[programId]?.pid == pid else { return }
             dispatchOneshotEvent(programId: programId, event: .processExited(code: status.code, signal: status.signal, at: Date()))
         }
     }
 
     private func persistLive(programId: Int64) {
+        defer { updateBackgroundScheduling() }
         let state: String
         let pid: Int32?
         let pgid: Int32?
@@ -806,7 +891,8 @@ public final class Supervisor: @unchecked Sendable {
         let live = LiveRecord(
             programId: programId, appBootId: appBootId, state: state, pid: pid, pgid: pgid,
             procStartTime: procStartTime, startedAt: startedAt, retryCount: retryCount,
-            stopRequested: stopRequested, runId: currentRunId[programId]
+            stopRequested: stopRequested, runId: currentRunId[programId],
+            needsRestart: needsRestartIds.contains(programId)
         )
         try? store.upsertLive(live)
     }
@@ -832,7 +918,8 @@ public final class Supervisor: @unchecked Sendable {
         case .spawn:
             spawnOneshot(program: program, trigger: trigger)
         case .sendSignal(let name, let group):
-            if let runtime = oneshotRuntimes[programId], let pid = runtime.pid {
+            if let runtime = oneshotRuntimes[programId], let pid = runtime.pid,
+               canSafelySignal(programId: programId, pid: pid, procStartTime: runtime.procStartTime) {
                 ProcessHost.signal(pid: pid, pgid: runtime.pgid, name: name, asGroup: group)
             }
         case .scheduleStopTimer(let seconds):
@@ -847,15 +934,45 @@ public final class Supervisor: @unchecked Sendable {
             }
         case .cancelTimeoutTimer:
             cancelTimer(\.timeoutTimers, id: programId)
-        case .sendKill(let group):
-            if let runtime = oneshotRuntimes[programId], let pid = runtime.pid {
-                ProcessHost.sendKill(pid: pid, pgid: runtime.pgid, asGroup: group)
+        case .sendKill(let pid, let pgid, let group):
+            if let pid {
+                let startTime = oneshotRuntimes[programId]?.procStartTime
+                if canSafelySignal(programId: programId, pid: pid, procStartTime: startTime) {
+                    ProcessHost.sendKill(pid: pid, pgid: pgid, asGroup: group)
+                }
+            } else if group, let pgid {
+                ProcessHost.sendKill(pid: pgid, pgid: pgid, asGroup: true)
             }
+        case .scheduleStopGrace(let seconds):
+            scheduleTimer(\.stopGraceTimers, id: programId, seconds: seconds) { [weak self] in
+                guard let self else { return }
+                if let runtime = self.oneshotRuntimes[programId], runtime.state == .running {
+                    if let pid = runtime.pid {
+                        self.exitWatcher.unregister(pid: pid)
+                    }
+                    let outcome: OneshotState = runtime.timedOut ? .timeout : .cancelled
+                    let runOutcome: RunOutcome = runtime.timedOut ? .timeout : .cancelled
+                    var r = runtime
+                    r.state = outcome
+                    r.pid = nil
+                    r.pgid = nil
+                    self.oneshotRuntimes[programId] = r
+                    if let runId = self.currentRunId[programId] {
+                        self.finalizeRun(programId: programId, runId: runId, outcome: runOutcome, code: nil, signal: nil)
+                    }
+                    self.trimHistoryIfNeeded(program: program)
+                    self.persistLive(programId: programId)
+                    self.publishSnapshot()
+                    self.runPendingTerminationIfIdle()
+                    self.checkPendingDeletion(programId: programId)
+                }
+            }
+        case .cancelStopGrace:
+            cancelTimer(\.stopGraceTimers, id: programId)
         case .persistLive:
             persistLive(programId: programId)
         case .publishSnapshot:
             publishSnapshot()
-            trimHistoryIfNeeded(program: program)
             runPendingTerminationIfIdle()
             checkPendingDeletion(programId: programId)
         case .notify(let outcome, let duration):
@@ -871,6 +988,7 @@ public final class Supervisor: @unchecked Sendable {
             if let runId = currentRunId[programId] {
                 finalizeRun(programId: programId, runId: runId, outcome: outcome, code: code, signal: signal)
             }
+            trimHistoryIfNeeded(program: program)
         }
     }
 
@@ -930,8 +1048,9 @@ public final class Supervisor: @unchecked Sendable {
                 errFD: fds.errFD
             )
             isOwnChild[program.id] = true
-            exitWatcher.register(pid: spawned.pid, isOwnChild: true) { [weak self] status in
-                self?.handleProcessExited(programId: program.id, status: status)
+            let spawnedPid = spawned.pid
+            exitWatcher.register(pid: spawnedPid, isOwnChild: true) { [weak self] status in
+                self?.handleProcessExited(programId: program.id, pid: spawnedPid, status: status)
             }
             dispatchOneshotEvent(programId: program.id, event: .spawnSucceeded(pid: spawned.pid, pgid: spawned.pgid, procStartTime: spawned.startTime, at: Date()))
         } catch {
@@ -940,8 +1059,14 @@ public final class Supervisor: @unchecked Sendable {
     }
 
     private func trimHistoryIfNeeded(program: Program) {
-        guard let paths = try? store.trimRunHistory(programId: program.id, historyLimit: program.historyLimit) else { return }
-        removeRunOutputFiles(paths)
+        guard let paths = try? store.trimRunHistory(
+            programId: program.id,
+            historyLimit: program.historyLimit,
+            excludingRunId: currentRunId[program.id]
+        ), !paths.isEmpty else { return }
+        ioQueue.async { [weak self] in
+            self?.removeRunOutputFiles(paths)
+        }
     }
 
     /// Deletes the output files a set of discarded run rows owned — and *only* those.
@@ -986,14 +1111,17 @@ public final class Supervisor: @unchecked Sendable {
         timer.setEventHandler { [weak self] in
             self?[keyPath: keyPath].removeValue(forKey: id)
             handler()
+            self?.updateBackgroundScheduling()
         }
         self[keyPath: keyPath][id] = timer
         timer.resume()
+        updateBackgroundScheduling()
     }
 
     private func cancelTimer(_ keyPath: ReferenceWritableKeyPath<Supervisor, [Int64: DispatchSourceTimer]>, id: Int64) {
         self[keyPath: keyPath][id]?.cancel()
         self[keyPath: keyPath].removeValue(forKey: id)
+        updateBackgroundScheduling()
     }
 
     // MARK: - Snapshot publishing
@@ -1050,7 +1178,8 @@ public final class Supervisor: @unchecked Sendable {
             let drifted = needsRestartIds.contains(program.id)
             if program.kind == .service {
                 let runtime = serviceRuntimes[program.id] ?? ServiceRuntime()
-                let remaining = backoffEndDates[program.id].map { max(0, $0.timeIntervalSinceNow) }
+                let nowUptime = ProcessInfo.processInfo.systemUptime
+                let remaining = backoffEndUptime[program.id].map { (max(0, $0 - nowUptime) * 10).rounded(.up) / 10 }
                 return ProgramSnapshot(
                     program: program, serviceState: runtime.state, oneshotState: nil,
                     pid: runtime.pid, startedAt: runtime.startedAt, retryCount: runtime.retryCount,
@@ -1075,14 +1204,72 @@ public final class Supervisor: @unchecked Sendable {
 
     private func refreshCronSchedules() {
         cronScheduler.update(programs: programs.values.filter { pendingDeletions[$0.id] == nil })
+        updateBackgroundScheduling()
+    }
+
+    public func prepareForSleep() {
+        queue.async { [self] in
+            isAsleep = true
+            cronScheduler.suspend()
+            updateBackgroundScheduling()
+        }
     }
 
     public func suspendCronForSleep() {
-        queue.async { [self] in cronScheduler.suspend() }
+        prepareForSleep()
     }
 
     public func recalculateCronSchedules() {
-        queue.async { [self] in cronScheduler.recalculate() }
+        queue.async { [self] in
+            cronScheduler.recalculate()
+            updateBackgroundScheduling()
+        }
+    }
+
+    private var hasActiveProcesses: Bool {
+        serviceRuntimes.values.contains { $0.state.isActive } || oneshotRuntimes.values.contains { $0.state.isActive }
+    }
+
+    private var hasPendingTimers: Bool {
+        !startTimers.isEmpty || !backoffTimers.isEmpty || !stopTimers.isEmpty
+            || !stopGraceTimers.isEmpty || !timeoutTimers.isEmpty
+    }
+
+    /// Keeps idle power strictly at zero: cancels the 300s maintenance timer whenever no
+    /// process is active (or while asleep/terminating), and only holds an App Nap exemption
+    /// while CRON schedules or active countdown timers are armed.
+    private func updateBackgroundScheduling() {
+        let active = hasActiveProcesses
+        let terminating = !pendingTerminationHandlers.isEmpty
+
+        if active && !isAsleep && !terminating {
+            if maintenanceTimer == nil {
+                let timer = DispatchSource.makeTimerSource(queue: queue)
+                timer.schedule(deadline: .now() + 300, repeating: 300, leeway: .seconds(60))
+                timer.setEventHandler { [weak self] in
+                    self?.reconcileLiveness()
+                    self?.checkLogRotationForActiveServices()
+                }
+                timer.resume()
+                maintenanceTimer = timer
+            }
+        } else if let timer = maintenanceTimer {
+            timer.cancel()
+            maintenanceTimer = nil
+        }
+
+        let needsTimelyWake = !isAsleep && !terminating && (cronScheduler.hasSchedules || hasPendingTimers)
+        if needsTimelyWake {
+            if activityToken == nil {
+                activityToken = ProcessInfo.processInfo.beginActivity(
+                    options: .userInitiatedAllowingIdleSystemSleep,
+                    reason: "Barback scheduled timers"
+                )
+            }
+        } else if let token = activityToken {
+            ProcessInfo.processInfo.endActivity(token)
+            activityToken = nil
+        }
     }
 
     /// Shared by wake, the periodic safety-net timer, and panel-open: re-verifies every
@@ -1094,15 +1281,15 @@ public final class Supervisor: @unchecked Sendable {
         for (id, runtime) in serviceRuntimes where runtime.state.isActive {
             guard let pid = runtime.pid, let startTime = runtime.procStartTime else { continue }
             if !ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) {
-                reapDeadPid(pid)
-                dispatchServiceEvent(programId: id, event: .processExited(code: nil, signal: nil, at: Date()))
+                let status = reapDeadPid(pid, programId: id)
+                dispatchServiceEvent(programId: id, event: .processExited(code: status.code, signal: status.signal, at: Date()))
             }
         }
         for (id, runtime) in oneshotRuntimes where runtime.state.isActive {
             guard let pid = runtime.pid, let startTime = runtime.procStartTime else { continue }
             if !ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) {
-                reapDeadPid(pid)
-                dispatchOneshotEvent(programId: id, event: .processExited(code: nil, signal: nil, at: Date()))
+                let status = reapDeadPid(pid, programId: id)
+                dispatchOneshotEvent(programId: id, event: .processExited(code: status.code, signal: status.signal, at: Date()))
             }
         }
     }
@@ -1113,18 +1300,37 @@ public final class Supervisor: @unchecked Sendable {
     /// so a delayed/duplicate NOTE_EXIT for this pid can never land on whatever *new* run this
     /// program is on by the time it arrives, and reaped via `waitpid` so an own child doesn't
     /// linger as a zombie once nothing is left watching for its exit.
-    private func reapDeadPid(_ pid: Int32) {
+    private func reapDeadPid(_ pid: Int32, programId: Int64) -> ExitStatus {
         exitWatcher.unregister(pid: pid)
-        var status: Int32 = 0
-        _ = waitpid(pid, &status, WNOHANG)
+        guard isOwnChild[programId] == true else {
+            return ExitStatus(code: nil, signal: nil)
+        }
+        var rawStatus: Int32 = 0
+        var result: pid_t
+        repeat {
+            result = waitpid(pid, &rawStatus, WNOHANG)
+        } while result == -1 && errno == EINTR
+        guard result == pid else {
+            return ExitStatus(code: nil, signal: nil)
+        }
+        let termSig = rawStatus & 0x7f
+        if termSig == 0 {
+            return ExitStatus(code: (rawStatus >> 8) & 0xff, signal: nil)
+        }
+        return ExitStatus(code: nil, signal: termSig)
     }
 
     /// design.md §3.8: a 3s delay before the post-wake double-check, so volumes/network have
     /// a moment to actually come back before `verifyAlive`'s `proc_pidinfo` call runs against
     /// a system that only just resumed.
     public func reconcileAfterWake() {
-        queue.async { [self] in cronScheduler.resume() }
+        queue.async { [self] in
+            isAsleep = false
+            cronScheduler.resume()
+            updateBackgroundScheduling()
+        }
         queue.asyncAfter(deadline: .now() + 3) { [self] in
+            guard hasActiveProcesses else { return }
             reconcileLiveness()
             try? store.insertEvent(EventRecord(level: .info, type: .wakeReconcile))
         }
@@ -1136,29 +1342,9 @@ public final class Supervisor: @unchecked Sendable {
         queue.async { [self] in reconcileLiveness() }
     }
 
-    private func scheduleLivenessReconcile() {
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 300, repeating: 300, leeway: .seconds(30))
-        timer.setEventHandler { [weak self] in self?.reconcileLiveness() }
-        timer.resume()
-        livenessTimer = timer
-    }
-
     // MARK: - Log rotation (design.md §4, ex-F10)
 
-    /// `.onRestart` rotation happens inline in `spawnService`; this covers `.size`, which
-    /// otherwise has no trigger at all — a service's log fd stays open via O_APPEND for its
-    /// entire (possibly months-long) lifetime, so nothing short of a periodic `stat` can ever
-    /// notice it crossed the configured limit.
-    private func scheduleLogRotationCheck() {
-        let timer = DispatchSource.makeTimerSource(queue: queue)
-        timer.schedule(deadline: .now() + 300, repeating: 300, leeway: .seconds(30))
-        timer.setEventHandler { [weak self] in self?.checkLogRotationForActiveServices() }
-        timer.resume()
-        logRotationTimer = timer
-    }
-
-    private struct RotationCandidate {
+    private struct RotationCandidate: Sendable {
         let programId: Int64
         let out: String
         let err: String
@@ -1168,24 +1354,24 @@ public final class Supervisor: @unchecked Sendable {
 
     /// The paths/limits to check are read here, on the core queue, since they come out of
     /// `programs`/`serviceRuntimes` — but the actual rotation (`copyItem` of a log file that
-    /// can legitimately be `logMaxBytes` large) runs off it. It used to run inline on this
-    /// same serial queue that every process-exit event, start/stop command, and UI snapshot
-    /// publish also goes through, so a slow copy for one flapping service's oversized log
-    /// blocked supervision of every *other* managed process behind it — exactly the
-    /// fault-isolation constraint design.md §1 rules out (ex-F43).
+    /// can legitimately be `logMaxBytes` large) runs off it on a dedicated serial `.utility`
+    /// queue with per-program deduplication so slow disk I/O never stacks overlapping passes.
     private func checkLogRotationForActiveServices() {
         var candidates: [RotationCandidate] = []
         for (id, runtime) in serviceRuntimes where runtime.state.isActive {
-            guard let program = programs[id], program.logRotatePolicy == .size else { continue }
+            guard !inFlightRotationIds.contains(id),
+                  let program = programs[id], program.logRotatePolicy == .size else { continue }
             let paths = LogManager.serviceLogPaths(
                 name: program.name, logsDir: logsDir, mergeStderr: program.logMergeStderr,
                 explicitOutPath: program.logPath, explicitErrPath: program.logStderrPath
             )
+            inFlightRotationIds.insert(id)
             candidates.append(RotationCandidate(programId: id, out: paths.out, err: paths.err, maxBytes: program.logMaxBytes, backups: program.logBackups))
         }
-        guard !candidates.isEmpty else { return }
+        let selfLogPath = (logsDir as NSString).appendingPathComponent("barback.log")
         let candidatesToRotate = candidates
-        DispatchQueue.global(qos: .utility).async { [weak self] in
+        ioQueue.async { [weak self] in
+            _ = try? LogManager.rotateIfNeeded(path: selfLogPath, maxBytes: 5 * 1024 * 1024, backups: 2)
             for candidate in candidatesToRotate {
                 var rotated = false
                 var failure: Error?
@@ -1201,11 +1387,12 @@ public final class Supervisor: @unchecked Sendable {
                         failure = failure ?? error
                     }
                 }
-                guard rotated || failure != nil else { continue }
                 let didRotate = rotated
                 let rotationFailure = failure
                 guard let self else { return }
                 self.queue.async {
+                    self.inFlightRotationIds.remove(candidate.programId)
+                    guard didRotate || rotationFailure != nil else { return }
                     if didRotate {
                         try? self.store.insertEvent(EventRecord(level: .info, programId: candidate.programId, type: .logRotated))
                     }
@@ -1230,19 +1417,23 @@ public final class Supervisor: @unchecked Sendable {
         queue.async { [self] in
             cronScheduler.stop()
             pendingTerminationHandlers.append(completion)
+            updateBackgroundScheduling()
             // The app is quitting — no pending restart should survive to spawn a new
             // instance while everything else is being torn down (design.md §3.5, R08).
             pendingRestartAfterStop.removeAll()
             var anyActive = false
+            var maxWait: Double = 0
             for program in programs.values.filter({ $0.kind == .service }).sorted(by: Program.priorityDescending) {
                 if serviceRuntimes[program.id]?.state.isActive == true {
                     anyActive = true
+                    maxWait = max(maxWait, Double(program.stopWaitSeconds))
                     dispatchServiceEvent(programId: program.id, event: .stop)
                 }
             }
             for program in programs.values.filter({ $0.kind == .oneshot }) {
                 if oneshotRuntimes[program.id]?.state.isActive == true {
                     anyActive = true
+                    maxWait = max(maxWait, Double(program.stopWaitSeconds))
                     dispatchOneshotEvent(programId: program.id, event: .cancel)
                 }
             }
@@ -1255,8 +1446,7 @@ public final class Supervisor: @unchecked Sendable {
                 // `default: break` doesn't cover, left `anyActive` true forever and the only
                 // way out was a force-quit — which is exactly the scenario crash recovery
                 // exists to clean up after (design.md §3.6, ex-F26).
-                let maxWait = programs.values.map { Double($0.stopWaitSeconds) }.max() ?? 10
-                scheduleTerminationTimeout(seconds: maxWait + 5)
+                scheduleTerminationTimeout(seconds: max(maxWait, 2) + 5)
             }
         }
     }
@@ -1276,7 +1466,9 @@ public final class Supervisor: @unchecked Sendable {
     private func forceKillEverythingForTermination() {
         for (id, runtime) in serviceRuntimes where runtime.state.isActive {
             if let pid = runtime.pid {
-                ProcessHost.sendKill(pid: pid, pgid: runtime.pgid, asGroup: true)
+                if canSafelySignal(programId: id, pid: pid, procStartTime: runtime.procStartTime) {
+                    ProcessHost.sendKill(pid: pid, pgid: runtime.pgid, asGroup: true)
+                }
                 exitWatcher.unregister(pid: pid) // ex-F45 — see finishDelete
             }
             var r = runtime
@@ -1296,7 +1488,9 @@ public final class Supervisor: @unchecked Sendable {
         }
         for (id, runtime) in oneshotRuntimes where runtime.state.isActive {
             if let pid = runtime.pid {
-                ProcessHost.sendKill(pid: pid, pgid: runtime.pgid, asGroup: true)
+                if canSafelySignal(programId: id, pid: pid, procStartTime: runtime.procStartTime) {
+                    ProcessHost.sendKill(pid: pid, pgid: runtime.pgid, asGroup: true)
+                }
                 exitWatcher.unregister(pid: pid)
             }
             var r = runtime
@@ -1317,6 +1511,8 @@ public final class Supervisor: @unchecked Sendable {
         guard !anyActive else { return }
         terminationTimeoutTimer?.cancel()
         terminationTimeoutTimer = nil
+        updateBackgroundScheduling()
+        store.closeCleanly()
         let handlers = pendingTerminationHandlers
         pendingTerminationHandlers.removeAll()
         for h in handlers { DispatchQueue.main.async { MainActor.assumeIsolated { h() } } }
@@ -1330,6 +1526,10 @@ public final class Supervisor: @unchecked Sendable {
 
     public func fetchEvents(limit: Int, programId: Int64?, level: EventLevel?, completion: @escaping @Sendable ([EventRecord]) -> Void) {
         queue.async { completion((try? self.store.fetchEvents(limit: limit, programId: programId, level: level)) ?? []) }
+    }
+
+    public func fetchLatestProblemEvent(since cutoff: Date, completion: @escaping @Sendable (EventRecord?) -> Void) {
+        queue.async { completion((try? self.store.fetchLatestProblemEvent(since: cutoff)) ?? nil) }
     }
 
     public func fetchRuns(programId: Int64?, limit: Int, completion: @escaping @Sendable ([RunRecord]) -> Void) {
@@ -1356,10 +1556,14 @@ public final class Supervisor: @unchecked Sendable {
         queue.async {
             do {
                 let removed = try self.store.deleteRuns(records: records)
-                self.removeRunOutputFiles(removed.paths)
                 self.loadLastRuns()
                 self.publishSnapshot()
-                completion(.success(removed.count))
+                let paths = removed.paths
+                let count = removed.count
+                self.ioQueue.async { [weak self] in
+                    self?.removeRunOutputFiles(paths)
+                    completion(.success(count))
+                }
             } catch {
                 completion(.failure(error))
             }
@@ -1367,16 +1571,24 @@ public final class Supervisor: @unchecked Sendable {
     }
 
     private func logSelf(_ message: String) {
-        let line = "[\(Date())] \(message)\n"
-        if let data = line.data(using: .utf8) {
-            let path = (logsDir as NSString).appendingPathComponent("barback.log")
-            if !FileManager.default.fileExists(atPath: path) {
-                FileManager.default.createFile(atPath: path, contents: nil)
-            }
-            if let handle = FileHandle(forWritingAtPath: path) {
-                handle.seekToEndOfFile()
-                handle.write(data)
-                try? handle.close()
+        let line = "[\(Date().formatted(.iso8601))] \(message)\n"
+        try? FileManager.default.createDirectory(atPath: logsDir, withIntermediateDirectories: true)
+        let path = (logsDir as NSString).appendingPathComponent("barback.log")
+        let fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0o600)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        line.withCString { cstr in
+            let total = strlen(cstr)
+            var written = 0
+            while written < total {
+                let n = write(fd, cstr.advanced(by: written), total - written)
+                if n > 0 {
+                    written += n
+                } else if n == -1 && errno == EINTR {
+                    continue
+                } else {
+                    break
+                }
             }
         }
     }

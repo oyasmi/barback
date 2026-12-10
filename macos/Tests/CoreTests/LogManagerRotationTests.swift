@@ -85,4 +85,12 @@ struct LogManagerRotationTests {
         #expect(!live.contains("BEFORE"))
         #expect(try String(contentsOfFile: path + ".1") == "BEFORE\n")
     }
+
+    @Test func rotateByRenameMovesExistingFileWithoutCopying() throws {
+        let path = try scratch().appendingPathComponent("svc.log").path
+        try Data("RESTARTED".utf8).write(to: URL(fileURLWithPath: path))
+        #expect(try LogManager.rotateByRename(path: path, backups: 2) == true)
+        #expect(!FileManager.default.fileExists(atPath: path))
+        #expect(try String(contentsOfFile: path + ".1") == "RESTARTED")
+    }
 }

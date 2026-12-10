@@ -22,25 +22,51 @@ final class HistoryWindowModel: ObservableObject {
         let scope: String
     }
 
+    private struct RunSummary: Equatable {
+        let runCount: Int
+        let lastRunId: Int64?
+        let lastOutcome: RunOutcome?
+        let lastEndedAt: Date?
+    }
+
     private var pageLimit = 500
     private var requestId = UUID()
     private var clearRequestId = UUID()
     private var isVisible = false
+    private var lastRunSummary: [Int64: RunSummary] = [:]
     private var cancellables: Set<AnyCancellable> = []
 
     init(appState: AppState, initialProgramId: Int64?) {
         self.appState = appState
         self.selectedProgramId = initialProgramId
-        appState.$snapshot.sink { [weak self] _ in
+        self.lastRunSummary = Self.captureRunSummary(from: appState.snapshot.programs, programId: initialProgramId)
+        appState.$snapshot.sink { [weak self] snapshot in
             Task { @MainActor in
                 guard let self, self.isVisible else { return }
-                if let id = self.selectedProgramId, !self.appState.snapshot.programs.contains(where: { $0.id == id }) {
+                if let id = self.selectedProgramId, !snapshot.programs.contains(where: { $0.id == id }) {
                     self.selectProgram(nil)
                 } else {
+                    let current = Self.captureRunSummary(from: snapshot.programs, programId: self.selectedProgramId)
+                    guard current != self.lastRunSummary else { return }
+                    self.lastRunSummary = current
                     self.reload()
                 }
             }
         }.store(in: &cancellables)
+    }
+
+    private static func captureRunSummary(from programs: [ProgramSnapshot], programId: Int64?) -> [Int64: RunSummary] {
+        var result: [Int64: RunSummary] = [:]
+        for snap in programs {
+            if let programId, snap.id != programId { continue }
+            result[snap.id] = RunSummary(
+                runCount: snap.runCount,
+                lastRunId: snap.lastRun?.id,
+                lastOutcome: snap.lastRun?.outcome,
+                lastEndedAt: snap.lastRun?.endedAt
+            )
+        }
+        return result
     }
 
     func selectProgram(_ id: Int64?) {
@@ -48,7 +74,11 @@ final class HistoryWindowModel: ObservableObject {
         selectedProgramId = id
     }
 
-    func start() { isVisible = true; reload() }
+    func start() {
+        isVisible = true
+        lastRunSummary = Self.captureRunSummary(from: appState.snapshot.programs, programId: selectedProgramId)
+        reload()
+    }
     func stop() {
         isVisible = false
         requestId = UUID()
@@ -63,6 +93,7 @@ final class HistoryWindowModel: ObservableObject {
         clearPlan = nil
         clearRequestId = UUID()
         isPreparingClear = false
+        lastRunSummary = Self.captureRunSummary(from: appState.snapshot.programs, programId: selectedProgramId)
         if isVisible { reload() }
     }
 

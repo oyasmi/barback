@@ -84,10 +84,21 @@ final class WindowController: NSObject, NSWindowDelegate {
         }
         let view = ProgramLogViewerView(appState: appState, programId: programId)
         let window = makeWindow(title: outputTitle(snap), size: NSSize(width: 760, height: 520), autosaveName: "barback.log.\(programId)", content: view)
+        window.minSize = NSSize(width: 520, height: 340)
         window.delegate = self
         logWindows[programId] = window
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    func refreshLogWindowTitles() {
+        for (id, window) in logWindows {
+            guard let snap = appState.program(id: id) else { continue }
+            let title = outputTitle(snap)
+            if window.title != title {
+                window.title = title
+            }
+        }
     }
 
     private func outputTitle(_ snap: ProgramSnapshot) -> String {
@@ -110,6 +121,7 @@ final class WindowController: NSObject, NSWindowDelegate {
                 onRerun: { [weak self] run in self?.confirmRerun(run) }
             )
             let window = makeWindow(title: String(localized: "执行历史"), size: NSSize(width: 820, height: 520), autosaveName: "barback.history", content: view)
+            window.minSize = NSSize(width: 640, height: 380)
             window.delegate = self
             historyWindow = window
             historyModel = model
@@ -124,6 +136,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         if eventsWindow == nil {
             let view = EventsWindowView(appState: appState)
             let window = makeWindow(title: String(localized: "事件日志"), size: NSSize(width: 820, height: 520), autosaveName: "barback.events", content: view)
+            window.minSize = NSSize(width: 640, height: 380)
             window.delegate = self
             eventsWindow = window
         }
@@ -135,6 +148,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         if preferencesWindow == nil {
             let view = PreferencesWindowView(appState: appState, onRelaunch: { [weak self] in self?.relaunchHandler?() })
             let window = makeWindow(title: String(localized: "偏好设置"), size: NSSize(width: 480, height: 520), autosaveName: "barback.preferences", content: view)
+            window.minSize = NSSize(width: 460, height: 420)
             window.delegate = self
             preferencesWindow = window
         }
@@ -146,6 +160,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         if importWindow == nil {
             let view = ImportWindowView(appState: appState, onClose: { [weak self] in self?.importWindow?.close() })
             let window = makeWindow(title: String(localized: "从 supervisor 粘贴导入"), size: NSSize(width: 720, height: 560), autosaveName: "barback.import", content: view)
+            window.minSize = NSSize(width: 560, height: 440)
             window.delegate = self
             importWindow = window
         }
@@ -160,6 +175,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         alert.informativeText = String(localized: "该命令已标记为需要确认。")
         alert.addButton(withTitle: String(localized: "运行"))
         alert.addButton(withTitle: String(localized: "取消"))
+        NSApp.activate()
         if alert.runModal() == .alertFirstButtonReturn {
             appState.supervisor.runOneshot(id: programId)
         }
@@ -173,6 +189,7 @@ final class WindowController: NSObject, NSWindowDelegate {
         alert.informativeText = String(localized: "所选记录：\(StatusStyle.timestamp(run.startedAt))\n将按当前已保存的配置创建新的执行，不会恢复历史配置。\n当前命令：\(snap.program.command)")
         alert.addButton(withTitle: String(localized: "再次运行"))
         alert.addButton(withTitle: String(localized: "取消"))
+        NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn,
               let latest = appState.program(id: run.programId), latest.program.updatedAt == snap.program.updatedAt,
               !latest.isActive else { return }
@@ -182,6 +199,7 @@ final class WindowController: NSObject, NSWindowDelegate {
     func exportDiagnostics() {
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "barback-diagnostics.md"
+        NSApp.activate()
         panel.begin { [weak self] response in
             guard response == .OK, let url = panel.url else { return }
             self?.writeDiagnostics(to: url)
@@ -189,7 +207,14 @@ final class WindowController: NSObject, NSWindowDelegate {
     }
 
     private func writeDiagnostics(to url: URL) {
-        DiagnosticsExporter.export(appState: appState, to: url)
+        DiagnosticsExporter.export(appState: appState, to: url) { message in
+            let alert = NSAlert()
+            alert.alertStyle = .warning
+            alert.messageText = String(localized: "导出诊断包失败")
+            alert.informativeText = message
+            NSApp.activate()
+            alert.runModal()
+        }
     }
 
     func quitApp() {
@@ -229,15 +254,26 @@ final class WindowController: NSObject, NSWindowDelegate {
         if window === configWindow {
             configWindow = nil
             configModel = nil
+            window.contentViewController = nil
         }
         if window === historyWindow {
             historyModel?.stop()
             historyModel = nil
             historyWindow = nil
+            window.contentViewController = nil
         }
-        if window === eventsWindow { eventsWindow = nil }
-        if window === preferencesWindow { preferencesWindow = nil }
-        if window === importWindow { importWindow = nil }
+        if window === eventsWindow {
+            eventsWindow = nil
+            window.contentViewController = nil
+        }
+        if window === preferencesWindow {
+            preferencesWindow = nil
+            window.contentViewController = nil
+        }
+        if window === importWindow {
+            importWindow = nil
+            window.contentViewController = nil
+        }
         if let id = logWindows.first(where: { $0.value === window })?.key {
             logWindows.removeValue(forKey: id)
             window.contentViewController = nil

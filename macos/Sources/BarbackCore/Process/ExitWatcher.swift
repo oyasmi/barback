@@ -13,7 +13,7 @@ public struct ExitStatus: Sendable, Equatable {
 /// Works for non-child (adopted orphan) pids too, though `waitpid` then can't reap them.
 public final class ExitWatcher: @unchecked Sendable {
     private let queue: DispatchQueue
-    private var sources: [Int32: DispatchSourceProcess] = [:]
+    private var sources: [Int32: (token: UUID, source: DispatchSourceProcess)] = [:]
     private let lock = NSLock()
 
     public init(queue: DispatchQueue) {
@@ -28,42 +28,81 @@ public final class ExitWatcher: @unchecked Sendable {
             lock.unlock()
             return
         }
+        let token = UUID()
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
         source.setEventHandler { [weak self] in
-            self?.handleExit(pid: pid, isOwnChild: isOwnChild, onExit: onExit)
+            self?.handleExit(pid: pid, token: token, isOwnChild: isOwnChild, onExit: onExit)
         }
-        sources[pid] = source
+        sources[pid] = (token: token, source: source)
         source.resume()
         lock.unlock()
     }
 
     public func unregister(pid: Int32) {
         lock.lock()
-        if let source = sources.removeValue(forKey: pid) {
-            source.cancel()
+        if let entry = sources.removeValue(forKey: pid) {
+            entry.source.cancel()
         }
         lock.unlock()
     }
 
-    private func handleExit(pid: Int32, isOwnChild: Bool, onExit: @escaping @Sendable (ExitStatus) -> Void) {
-        unregister(pid: pid)
-        var status: ExitStatus
-        if isOwnChild {
-            var rawStatus: Int32 = 0
-            let result = waitpid(pid, &rawStatus, WNOHANG)
-            if result == pid {
-                if (rawStatus & 0x7f) == 0 {
-                    status = ExitStatus(code: (rawStatus >> 8) & 0xff, signal: nil)
-                } else {
-                    status = ExitStatus(code: nil, signal: rawStatus & 0x7f)
-                }
-            } else {
-                status = ExitStatus(code: nil, signal: nil)
-            }
-        } else {
-            // Adopted orphan: exited but not our child, status unknown (design.md §3.2).
-            status = ExitStatus(code: nil, signal: nil)
+    private func removeIfMatching(pid: Int32, token: UUID) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = sources[pid], entry.token == token else { return false }
+        sources.removeValue(forKey: pid)
+        entry.source.cancel()
+        return true
+    }
+
+    private static func decodeWaitStatus(_ rawStatus: Int32) -> ExitStatus {
+        let termSignal = rawStatus & 0x7f
+        if termSignal == 0 {
+            return ExitStatus(code: (rawStatus >> 8) & 0xff, signal: nil)
         }
-        onExit(status)
+        return ExitStatus(code: nil, signal: termSignal)
+    }
+
+    private func handleExit(pid: Int32, token: UUID, isOwnChild: Bool, onExit: @escaping @Sendable (ExitStatus) -> Void) {
+        guard removeIfMatching(pid: pid, token: token) else { return }
+        guard isOwnChild else {
+            // Adopted orphan: exited but not our child, status unknown (design.md §3.2).
+            onExit(ExitStatus(code: nil, signal: nil))
+            return
+        }
+
+        var rawStatus: Int32 = 0
+        var result: pid_t
+        repeat {
+            result = waitpid(pid, &rawStatus, WNOHANG)
+        } while result == -1 && errno == EINTR
+
+        if result == pid {
+            onExit(Self.decodeWaitStatus(rawStatus))
+            return
+        }
+
+        if result == 0 {
+            // NOTE_EXIT can fire slightly before the kernel finishes tearing down the child
+            // into a reapable zombie. Finish reaping off the core queue so we neither drop
+            // the exit code nor leave a zombie behind, then deliver back on `queue`.
+            let deliveryQueue = self.queue
+            DispatchQueue.global(qos: .utility).async {
+                var blockingStatus: Int32 = 0
+                var waitResult: pid_t
+                repeat {
+                    waitResult = waitpid(pid, &blockingStatus, 0)
+                } while waitResult == -1 && errno == EINTR
+                let decoded = waitResult == pid
+                    ? Self.decodeWaitStatus(blockingStatus)
+                    : ExitStatus(code: nil, signal: nil)
+                deliveryQueue.async {
+                    onExit(decoded)
+                }
+            }
+            return
+        }
+
+        onExit(ExitStatus(code: nil, signal: nil))
     }
 }

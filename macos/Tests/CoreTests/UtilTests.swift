@@ -263,3 +263,19 @@ struct SupervisorImporterEdgeTests {
         #expect(SupervisorImporter.parse("[program:\(long)]\ncommand=/bin/true")[0].program.name.count == 64)
     }
 }
+
+struct EnvironmentSnapshotTests {
+    @Test func parsesDoubleAndSingleQuotedExports() {
+        let output = """
+        export PATH='/opt/homebrew/bin:/usr/bin'
+        export MSG='it'\\''s ok'
+        declare -x DOUBLE="a\\"b\\\\c"
+        export SHLVL="2"
+        """
+        let env = EnvironmentSnapshot.parseExportOutput(output)
+        #expect(env["PATH"] == "/opt/homebrew/bin:/usr/bin")
+        #expect(env["MSG"] == "it's ok")
+        #expect(env["DOUBLE"] == "a\"b\\c")
+        #expect(env["SHLVL"] == nil)
+    }
+}

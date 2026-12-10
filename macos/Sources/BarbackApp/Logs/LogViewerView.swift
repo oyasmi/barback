@@ -31,17 +31,21 @@ struct LogViewerView: View {
 
     @StateObject private var model: LogTailModel
     @State private var filterText = ""
+    @State private var appliedFilter = ""
     @State private var isPaused = false
-    @State private var automaticallyScrolls = true
+    @State private var automaticallyScrolls: Bool
     @State private var scrollRequest = 0
     @State private var findRequest = 0
     @State private var confirmingClear = false
     @AppStorage(Preferences.Key.logFontSize) private var fontSize = 11.0
 
+    private var isLive: Bool { run == nil || run?.endedAt == nil }
+
     init(programName: String, path: String, run: RunRecord? = nil) {
         self.programName = programName
         self.path = path
         self.run = run
+        _automaticallyScrolls = State(initialValue: run == nil || run?.endedAt == nil)
         _model = StateObject(wrappedValue: LogTailModel(path: path))
     }
 
@@ -58,19 +62,27 @@ struct LogViewerView: View {
                 Spacer()
             }.padding(.horizontal, 12).padding(.top, 10)
             HStack(spacing: 10) {
-                Toggle("自动滚动", isOn: $automaticallyScrolls)
-                Toggle("暂停更新", isOn: $isPaused)
-                    .onChange(of: isPaused) { _, paused in
-                        if paused { model.pauseFollowing() } else { model.resumeFollowing() }
-                    }
-                Button("回到最新") { automaticallyScrolls = true; scrollRequest += 1 }
+                if isLive {
+                    Toggle("自动滚动", isOn: $automaticallyScrolls)
+                    Toggle("暂停更新", isOn: $isPaused)
+                        .onChange(of: isPaused) { _, paused in
+                            if paused { model.pauseFollowing() } else { model.resumeFollowing() }
+                        }
+                }
+                Button("回到最新") {
+                    if isLive { automaticallyScrolls = true }
+                    scrollRequest += 1
+                }
                 Spacer()
                 Button("查找…") { findRequest += 1 }
                 Menu("更多") {
                     Button("在 Finder 中显示") { NSWorkspace.shared.selectFile(path, inFileViewerRootedAtPath: "") }
+                        .disabled(!model.fileAvailable)
                     Button("外部打开") { NSWorkspace.shared.open(URL(fileURLWithPath: path)) }
+                        .disabled(!model.fileAvailable)
                     Divider()
                     Button("清空日志…", role: .destructive) { confirmingClear = true }
+                        .disabled(!model.fileAvailable)
                 }
             }
             .controlSize(.small)
@@ -83,14 +95,14 @@ struct LogViewerView: View {
                 if !filterText.isEmpty {
                     Button { filterText = "" } label: { Image(systemName: "xmark.circle.fill") }
                         .buttonStyle(.plain).accessibilityLabel("清除筛选")
-                    Text("匹配 \(model.matchingLineCount(filterText)) 行")
+                    Text("匹配 \(model.filteredResult(matching: appliedFilter).count) 行")
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                if isPaused { Text("更新已暂停").font(.caption).foregroundStyle(.secondary) }
+                if isLive && isPaused { Text("更新已暂停").font(.caption).foregroundStyle(.secondary) }
             }.padding(.horizontal, 10).padding(.bottom, 8)
             Divider()
-            LogTextView(model: model, query: filterText, revision: model.revision, fontSize: fontSize,
+            LogTextView(model: model, query: appliedFilter, revision: model.revision, fontSize: fontSize,
                         automaticallyScrolls: $automaticallyScrolls, scrollRequest: scrollRequest, findRequest: findRequest)
             Divider()
             VStack(alignment: .leading, spacing: 3) {
@@ -102,8 +114,23 @@ struct LogViewerView: View {
                 }.font(.caption).foregroundStyle(.secondary)
             }.padding(8)
         }
-        .onAppear { model.start() }
+        .onAppear {
+            if isLive { model.start() } else { model.loadOnce() }
+        }
+        .onChange(of: isLive) { _, live in
+            if live && !isPaused { model.resumeFollowing() }
+            else if !live { model.stop() }
+        }
         .onDisappear { model.stop() }
+        .task(id: filterText) {
+            if filterText.isEmpty {
+                appliedFilter = ""
+                return
+            }
+            try? await Task.sleep(for: .milliseconds(150))
+            guard !Task.isCancelled else { return }
+            appliedFilter = filterText
+        }
         .alert("清空日志文件？", isPresented: $confirmingClear) {
             Button("清空", role: .destructive) { model.clearFile() }
             Button("取消", role: .cancel) {}
@@ -188,11 +215,12 @@ struct LogTextView: NSViewRepresentable {
             let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.textColor]
             storage.beginEditing()
             if query.isEmpty, coordinator.query.isEmpty,
-               let from = model.changeStart(since: coordinator.revision), from <= storage.length {
-                let tail = NSAttributedString(string: model.text(fromUTF16: from), attributes: attributes)
-                storage.replaceCharacters(in: NSRange(location: from, length: storage.length - from), with: tail)
+               let edit = model.incrementalEdit(since: coordinator.revision), edit.from <= storage.length {
+                let tail = NSAttributedString(string: edit.text, attributes: attributes)
+                storage.replaceCharacters(in: NSRange(location: edit.from, length: storage.length - edit.from), with: tail)
             } else {
-                storage.setAttributedString(NSAttributedString(string: model.displayText(matching: query), attributes: attributes))
+                let filtered = model.filteredResult(matching: query)
+                storage.setAttributedString(NSAttributedString(string: filtered.text, attributes: attributes))
             }
             storage.endEditing()
             coordinator.revision = revision

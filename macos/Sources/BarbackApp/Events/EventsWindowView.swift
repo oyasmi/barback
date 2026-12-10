@@ -1,14 +1,24 @@
+import AppKit
 import SwiftUI
 import BarbackCore
 
 /// Event log table: time / level / object / type / detail, filterable and exportable
 /// (design.md §6.6, APP-3).
 struct EventsWindowView: View {
+    private struct EventRow: Identifiable, Sendable {
+        let event: EventRecord
+        let formattedTime: String
+        let detail: String
+        var id: Int64 { event.id }
+    }
+
     @ObservedObject var appState: AppState
-    @State private var events: [EventRecord] = []
+    @State private var rows: [EventRow] = []
     @State private var levelFilter: EventLevel?
     @State private var programFilter: Int64?
     @State private var loaded = false
+    @State private var requestId = UUID()
+    @State private var exportFailure: String?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -21,29 +31,30 @@ struct EventsWindowView: View {
                 }.frame(maxWidth: 220)
                 Picker("级别", selection: $levelFilter) {
                     Text("全部").tag(EventLevel?.none)
-                    Text("info").tag(EventLevel?.some(.info))
-                    Text("warn").tag(EventLevel?.some(.warn))
-                    Text("error").tag(EventLevel?.some(.error))
+                    Text("信息").tag(EventLevel?.some(.info))
+                    Text("警告").tag(EventLevel?.some(.warn))
+                    Text("错误").tag(EventLevel?.some(.error))
                 }.frame(maxWidth: 160)
                 Spacer()
                 Button("刷新") { reload() }
                 Button("导出…") { exportEvents() }
+                    .disabled(rows.isEmpty)
             }
             .padding(8)
             Divider()
-            Table(events) {
-                TableColumn("时间") { e in Text(format(e.ts)) }
-                TableColumn("级别") { e in Text(e.level.rawValue).foregroundStyle(color(for: e.level)) }
-                TableColumn("对象") { e in Text(programName(e.programId)) }
-                TableColumn("类型") { e in Text(e.type.displayText) }
-                TableColumn("详情") { e in
-                    Text(EventPresentation.detail(for: e))
+            Table(rows) {
+                TableColumn("时间") { row in Text(row.formattedTime) }
+                TableColumn("级别") { row in Text(levelLabel(row.event.level)).foregroundStyle(color(for: row.event.level)) }
+                TableColumn("对象") { row in Text(programName(row.event.programId)) }
+                TableColumn("类型") { row in Text(row.event.type.displayText) }
+                TableColumn("详情") { row in
+                    Text(row.detail)
                         .lineLimit(1)
-                        .help(e.detailJSON)
+                        .help(row.event.detailJSON)
                 }
             }
             .overlay {
-                if loaded && events.isEmpty {
+                if loaded && rows.isEmpty {
                     if levelFilter == nil && programFilter == nil {
                         ContentUnavailableView("暂无事件", systemImage: "list.bullet.rectangle",
                                                description: Text("启动、停止、崩溃和重试等事件会记录在这里。"))
@@ -57,11 +68,24 @@ struct EventsWindowView: View {
         .onAppear { reload() }
         .onChange(of: levelFilter) { reload() }
         .onChange(of: programFilter) { reload() }
+        .alert("导出失败", isPresented: Binding(
+            get: { exportFailure != nil }, set: { if !$0 { exportFailure = nil } }
+        )) {
+            Button("好", role: .cancel) { exportFailure = nil }
+        } message: { Text(exportFailure ?? "") }
     }
 
     private func programName(_ id: Int64?) -> String {
-        guard let id, let snap = appState.program(id: id) else { return "—" }
-        return snap.program.name
+        guard let id else { return "—" }
+        return appState.program(id: id)?.program.name ?? String(localized: "已删除的程序")
+    }
+
+    private func levelLabel(_ level: EventLevel) -> String {
+        switch level {
+        case .info: return String(localized: "信息")
+        case .warn: return String(localized: "警告")
+        case .error: return String(localized: "错误")
+        }
     }
 
     private func color(for level: EventLevel) -> Color {
@@ -73,8 +97,20 @@ struct EventsWindowView: View {
     }
 
     private func reload() {
+        let token = UUID()
+        requestId = token
         appState.supervisor.fetchEvents(limit: 1000, programId: programFilter, level: levelFilter) { fetched in
-            DispatchQueue.main.async { self.events = fetched; self.loaded = true }
+            Task { @MainActor in
+                guard self.requestId == token else { return }
+                self.rows = fetched.map { event in
+                    EventRow(
+                        event: event,
+                        formattedTime: Self.timeFormatter.string(from: event.ts),
+                        detail: EventPresentation.detail(for: event)
+                    )
+                }
+                self.loaded = true
+            }
         }
     }
 
@@ -83,29 +119,29 @@ struct EventsWindowView: View {
         // string — and so the exported rows say the same thing the table on screen does.
         // A leading BOM makes Excel read the file as UTF-8 instead of mojibake, and the time
         // column is an ISO timestamp rather than the raw epoch double the rows carry.
-        let formatter = ISO8601DateFormatter()
         var csv = "\u{FEFF}time,level,program,type,detail\n"
-        for event in events {
+        for row in rows {
             let fields = [
-                formatter.string(from: event.ts),
-                event.level.rawValue,
-                programName(event.programId),
-                event.type.displayText,
-                EventPresentation.detail(for: event)
+                row.event.ts.formatted(.iso8601),
+                row.event.level.rawValue,
+                programName(row.event.programId),
+                row.event.type.displayText,
+                row.detail
             ]
             csv += fields.map { "\"\($0.replacingOccurrences(of: "\"", with: "\"\""))\"" }.joined(separator: ",") + "\n"
         }
         let document = csv
         let panel = NSSavePanel()
         panel.nameFieldStringValue = "barback-events.csv"
+        NSApp.activate()
         panel.begin { response in
             guard response == .OK, let url = panel.url else { return }
-            try? document.write(to: url, atomically: true, encoding: .utf8)
+            do {
+                try document.write(to: url, atomically: true, encoding: .utf8)
+            } catch {
+                exportFailure = error.localizedDescription
+            }
         }
-    }
-
-    private func format(_ date: Date) -> String {
-        Self.timeFormatter.string(from: date)
     }
 
     // `DateFormatter` is one of the more expensive Foundation objects to construct — building

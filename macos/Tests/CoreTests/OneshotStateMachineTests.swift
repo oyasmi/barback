@@ -95,4 +95,24 @@ struct OneshotStateMachineTests {
             return false
         })
     }
+
+    @Test func cancelCancelsTimeoutAndIgnoresDuplicateCancelOrTimeout() {
+        let config = program(timeoutSeconds: 10)
+        let (r1, a1) = OneshotStateMachine.reduce(runtime: OneshotRuntime(state: .running, pid: 42, pgid: 42), event: .cancel, config: config)
+        #expect(r1.stopRequested)
+        #expect(a1.contains(.cancelTimeoutTimer))
+        let (_, a2) = OneshotStateMachine.reduce(runtime: r1, event: .cancel, config: config)
+        #expect(a2.isEmpty)
+        let (_, a3) = OneshotStateMachine.reduce(runtime: r1, event: .timeoutElapsed, config: config)
+        #expect(a3.isEmpty)
+    }
+
+    @Test func cancelledExitSweepsProcessGroupWhenKillAsGroupEnabled() {
+        let config = program()
+        let runtime = OneshotRuntime(state: .running, pid: 42, pgid: 42, stopRequested: true)
+        let (r, actions) = OneshotStateMachine.reduce(runtime: runtime, event: .processExited(code: nil, signal: 15, at: Date()), config: config)
+        #expect(r.state == .cancelled)
+        #expect(actions.contains(.cancelStopGrace))
+        #expect(actions.contains(.sendKill(pid: nil, pgid: 42, group: true)))
+    }
 }

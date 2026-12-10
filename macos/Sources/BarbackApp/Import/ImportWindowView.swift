@@ -3,23 +3,31 @@ import BarbackCore
 
 /// Paste-in supervisor INI import with a mapping preview (design.md §7, UJ-7).
 struct ImportWindowView: View {
-    @ObservedObject var appState: AppState
-    let onClose: () -> Void
+    let appState: AppState
+    let onClose: @MainActor @Sendable () -> Void
 
     @State private var rawText = ""
     @State private var previews: [ImportPreview] = []
     @State private var selected: Set<Int> = []
-    @State private var imported = false
+    @State private var hasParsed = false
+    @State private var isImporting = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("粘贴一段或多段 supervisor `[program:x]` INI 文本").font(.headline)
             TextEditor(text: $rawText)
                 .font(.system(.body, design: .monospaced))
+                .autocorrectionDisabled(true)
                 .frame(minHeight: 140)
                 .border(Color.secondary.opacity(0.3))
             HStack {
                 Button("解析") { parse() }
+                    .disabled(rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isImporting)
+                if hasParsed && previews.isEmpty {
+                    Text("未找到有效的 `[program:x]` 配置段")
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                }
                 Spacer()
                 if !previews.isEmpty {
                     Button("全选") { selected = Set(previews.indices) }
@@ -38,10 +46,13 @@ struct ImportWindowView: View {
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 Button("取消") { onClose() }
-                Button("导入选中项") { doImport() }.disabled(selected.isEmpty)
+                    .disabled(isImporting)
+                Button("导入选中项") { doImport() }
+                    .disabled(selected.isEmpty || isImporting)
             }
         }
         .padding()
+        .onChange(of: rawText) { hasParsed = false }
     }
 
     private func previewRow(index: Int, preview: ImportPreview) -> some View {
@@ -69,12 +80,17 @@ struct ImportWindowView: View {
     private func parse() {
         previews = SupervisorImporter.parse(rawText)
         selected = Set(previews.indices)
+        hasParsed = true
     }
 
     private func doImport() {
+        guard !isImporting else { return }
         let drafts = selected.sorted().map { previews[$0].program }
+        guard !drafts.isEmpty else { return }
+        isImporting = true
+        let closeWindow = onClose
         appState.supervisor.importPrograms(drafts) { _ in
-            DispatchQueue.main.async { onClose() }
+            Task { @MainActor in closeWindow() }
         }
     }
 }

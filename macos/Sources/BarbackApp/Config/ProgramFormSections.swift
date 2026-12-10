@@ -9,14 +9,38 @@ struct ProgramFormBody: View {
     @Binding var program: Program
     @Binding var environmentText: String
     @Binding var expandedSections: [Int64: Set<String>]
-    @Binding var scrollAnchors: [Int64: String]
+    let scrollAnchor: (Int64) -> String?
+    let onScrollAnchorChange: (Int64, String?) -> Void
+    let basePath: String?
     let index: FieldErrorIndex
     let validationRequest: Int
     var existingGroups: [String] = []
 
+    private struct HintKey: Equatable {
+        let programId: Int64
+        let command: String
+        let useShell: Bool
+        let directory: String?
+        let pathEnv: String?
+    }
+
     @State private var hint: CommandHint?
     @StateObject private var fieldFocus = ConfigFieldFocusState()
     @State private var trackingProgramId: Int64?
+
+    private var effectivePath: String? {
+        program.environment["PATH"]?.value ?? basePath
+    }
+
+    private var hintKey: HintKey {
+        HintKey(
+            programId: program.id,
+            command: program.command,
+            useShell: program.useShell,
+            directory: program.directory,
+            pathEnv: effectivePath
+        )
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -38,7 +62,7 @@ struct ProgramFormBody: View {
                 guard trackingProgramId == program.id else { return }
                 let sorted = positions.sorted { $0.value < $1.value }
                 let anchor = sorted.last(where: { $0.value <= 28 })?.key ?? sorted.first?.key
-                if scrollAnchors[program.id] != anchor { scrollAnchors[program.id] = anchor }
+                if scrollAnchor(program.id) != anchor { onScrollAnchorChange(program.id, anchor) }
             }
             .onChange(of: validationRequest) {
                 guard let field = index.firstField else { return }
@@ -54,8 +78,8 @@ struct ProgramFormBody: View {
             .task(id: program.id) {
                 trackingProgramId = nil
                 let id = program.id
-                let anchor = scrollAnchors[id] ?? "identity"
-                refreshHint()
+                let anchor = scrollAnchor(id) ?? "identity"
+                hint = CommandHint.evaluate(command: program.command, useShell: program.useShell, directory: program.directory, pathEnv: effectivePath)
                 await Task.yield()
                 guard !Task.isCancelled, program.id == id else { return }
                 proxy.scrollTo(anchor, anchor: .top)
@@ -67,10 +91,11 @@ struct ProgramFormBody: View {
         .environmentObject(fieldFocus)
         .toggleStyle(.switch)
         .textFieldStyle(.roundedBorder)
-        .onAppear { refreshHint() }
-        .onChange(of: program.command) { refreshHint() }
-        .onChange(of: program.useShell) { refreshHint() }
-        .onChange(of: program.directory) { refreshHint() }
+        .task(id: hintKey) {
+            try? await Task.sleep(for: .milliseconds(250))
+            guard !Task.isCancelled else { return }
+            hint = CommandHint.evaluate(command: program.command, useShell: program.useShell, directory: program.directory, pathEnv: effectivePath)
+        }
     }
 
     private var identitySection: some View {
@@ -108,6 +133,7 @@ struct ProgramFormBody: View {
             VStack(alignment: .leading, spacing: 8) {
                 TextField("例如：/usr/local/bin/server --port 8080", text: $program.command, axis: .vertical)
                     .font(.system(.body, design: .monospaced))
+                    .autocorrectionDisabled(true)
                     .lineLimit(3...8)
                     .configField(.command)
                 ForEach(index.messages(.command), id: \.self) { message in
@@ -178,9 +204,15 @@ struct ProgramFormBody: View {
             } else {
                 Toggle("执行前确认", isOn: $program.confirmBeforeRun)
                 FormRow(label: String(localized: "CRON 定时"), messages: index.messages(.cronExpression)) {
-                    TextField("留空关闭，例如：0 9 * * 1-5", text: optionalText($program.cronExpression))
+                    TextField("留空关闭，例如：0 9 * * 1-5", text: optionalTrimmedText($program.cronExpression))
                         .font(.system(.body, design: .monospaced))
+                        .autocorrectionDisabled(true)
                         .configField(.cronExpression)
+                    if let nextFireText = nextCronFirePreview {
+                        Label(nextFireText, systemImage: "calendar.badge.clock")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     Text("分 时 日 月 星期；支持 *、逗号、范围和 /步长。星期 0 或 7 为周日。")
                         .font(.caption).foregroundStyle(.secondary)
                     Text("按系统本地时区，仅在 Barback 运行且电脑清醒时触发；休眠或退出期间不补跑，正在执行时跳过。定时执行无需确认，「执行前确认」仅用于手动运行。")
@@ -273,8 +305,12 @@ struct ProgramFormBody: View {
         }
     }
 
-    private func refreshHint() {
-        hint = CommandHint.evaluate(command: program.command, useShell: program.useShell, directory: program.directory)
+    private var nextCronFirePreview: String? {
+        guard let expression = program.cronExpression?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !expression.isEmpty,
+              let cron = try? CronExpression(expression),
+              let next = cron.nextDate(after: Date()) else { return nil }
+        return String(localized: "下次触发：\(StatusStyle.timestamp(next))")
     }
 
     private func pickDirectory() {
@@ -437,7 +473,7 @@ struct ExecutionAdvancedGroup: View {
                     Text("条，超出后连同输出一并清理").font(.caption).foregroundStyle(.secondary)
                 }
             }
-            Text("每次执行的输出单独保存，可从右上角的「日志」或「历史」查看。")
+            Text("每次执行的输出单独保存，可从右上角的「本次输出」或「历史」查看。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -550,7 +586,7 @@ struct LogGroup: View {
     }
 
     private var byteSummary: String {
-        ByteCountFormatter.string(fromByteCount: program.logMaxBytes, countStyle: .file)
+        ByteCountFormatter.string(fromByteCount: program.logMaxBytes, countStyle: .memory)
     }
 
     var body: some View {
@@ -598,7 +634,7 @@ struct LogGroup: View {
                     changed: program.logMaxBytes != defaults.logMaxBytes,
                     messages: index.messages(.number("logMaxBytes"))
                 ) {
-                    ByteSizeField(bytes: $program.logMaxBytes)
+                    ByteSizeField(bytes: $program.logMaxBytes, programId: program.id)
                 }
             }
             if program.logRotatePolicy != .never || !index.messages(.number("logBackups")).isEmpty {
@@ -677,18 +713,27 @@ struct ExitCodesField: View {
 // MARK: - 日志大小
 
 /// A byte count edited as "amount + unit" (KB/MB/GB) instead of a raw byte integer — nobody
-/// thinks in bytes for a log rotation threshold. Stateless by design: the displayed unit is
-/// always derived from `bytes` itself (the largest unit it divides evenly by) rather than
-/// cached in `@State`, so switching to a different program's draft can never leave a stale
-/// unit label paired with the new program's byte count.
+/// thinks in bytes for a log rotation threshold. Keeps the user's chosen unit while editing so
+/// fractional values (like `1.5 MB`) do not snap to `1536 KB`, and resets cleanly when
+/// switching to a different program.
 struct ByteSizeField: View {
     @Binding var bytes: Int64
+    let programId: Int64
 
     private static let units: [(String, Int64)] = [("KB", 1024), ("MB", 1024 * 1024), ("GB", 1024 * 1024 * 1024)]
+    @State private var selectedUnit: Int
 
-    private var unitIndex: Int {
-        if bytes != 0, bytes % Self.units[2].1 == 0 { return 2 }
-        if bytes != 0, bytes % Self.units[1].1 == 0 { return 1 }
+    init(bytes: Binding<Int64>, programId: Int64) {
+        self._bytes = bytes
+        self.programId = programId
+        self._selectedUnit = State(initialValue: Self.preferredUnit(for: bytes.wrappedValue))
+    }
+
+    private static func preferredUnit(for bytes: Int64) -> Int {
+        if bytes >= units[2].1 && bytes % (units[2].1 / 10) == 0 { return 2 }
+        if bytes >= units[1].1 && bytes % (units[1].1 / 10) == 0 { return 1 }
+        if bytes != 0 && bytes % units[2].1 == 0 { return 2 }
+        if bytes != 0 && bytes % units[1].1 == 0 { return 1 }
         return 0
     }
 
@@ -704,6 +749,9 @@ struct ByteSizeField: View {
             .labelsHidden()
             .frame(width: 72)
         }
+        .onChange(of: programId) {
+            selectedUnit = Self.preferredUnit(for: bytes)
+        }
     }
 
     /// `Int64(_: Double)` traps on NaN, infinity, or anything outside `Int64`'s range — a
@@ -718,18 +766,19 @@ struct ByteSizeField: View {
 
     private var amountBinding: Binding<Double> {
         Binding(
-            get: { Double(bytes) / Double(Self.units[unitIndex].1) },
+            get: { Double(bytes) / Double(Self.units[selectedUnit].1) },
             set: { newAmount in
-                bytes = Self.clampedBytes(max(0, newAmount) * Double(Self.units[unitIndex].1))
+                bytes = Self.clampedBytes(max(0, newAmount) * Double(Self.units[selectedUnit].1))
             }
         )
     }
 
     private var unitBinding: Binding<Int> {
         Binding(
-            get: { unitIndex },
+            get: { selectedUnit },
             set: { newIndex in
-                let amount = Double(bytes) / Double(Self.units[unitIndex].1)
+                let amount = Double(bytes) / Double(Self.units[selectedUnit].1)
+                selectedUnit = newIndex
                 bytes = Self.clampedBytes(amount * Double(Self.units[newIndex].1))
             }
         )
@@ -747,6 +796,7 @@ struct EnvironmentEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             TextEditor(text: $text)
                 .font(.system(.body, design: .monospaced))
+                .autocorrectionDisabled(true)
                 .frame(height: 120)
                 .scrollContentBackground(.hidden)
                 .padding(6)

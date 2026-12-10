@@ -1,3 +1,4 @@
+import Combine
 import Foundation
 import SwiftUI
 import BarbackCore
@@ -66,7 +67,10 @@ final class ConfigWindowModel: ObservableObject {
         }
     }
     @Published var expandedSections: [Int64: Set<String>] = [:]
-    @Published var scrollAnchors: [Int64: String] = [:]
+    /// Scroll anchor per program; intentionally not `@Published` so scrolling the form does
+    /// not emit `objectWillChange` and re-evaluate the entire split view.
+    var scrollAnchors: [Int64: String] = [:]
+    @Published private(set) var basePath: String?
     @Published var saveFailure: String?
     @Published var pendingNavigation: ConfigNavigation?
     @Published var deleteTarget: ProgramSnapshot?
@@ -79,6 +83,7 @@ final class ConfigWindowModel: ObservableObject {
     /// The last non-nil draft, kept only to feed `draftBinding` — see the comment there.
     private var lastDraft: Program?
     private var validationTask: Task<Void, Never>?
+    private var cancellables: Set<AnyCancellable> = []
     private var baselineEnvironmentText = ""
     private var isLoadingDraft = false
     private static let selectionKey = "config.lastSelectedProgram"
@@ -91,6 +96,25 @@ final class ConfigWindowModel: ObservableObject {
         let remembered = (UserDefaults.standard.object(forKey: Self.selectionKey) as? NSNumber)?.int64Value
         let available = appState.snapshot.programs.map(\.id)
         let selection = initialSelection ?? remembered.flatMap { available.contains($0) ? $0 : nil } ?? available.first
+        appState.supervisor.fetchBasePath { [weak self] path in
+            Task { @MainActor in
+                guard let self else { return }
+                self.basePath = path
+                if self.draft != nil { self.validateNow() }
+            }
+        }
+        // Keep clean drafts synchronized with external changes (e.g. sidebar drag-reorder
+        // updating priority, or enabling a service from the status panel) without overwriting
+        // unsaved user edits.
+        appState.$snapshot
+            .sink { [weak self] snapshot in
+                guard let self, !self.isDirty, !self.isSaving,
+                      let id = self.currentId, id > 0,
+                      let latest = snapshot.programs.first(where: { $0.id == id })?.program,
+                      let baseline = self.baseline, latest != baseline else { return }
+                self.setDraft(latest, baseline: latest)
+            }
+            .store(in: &cancellables)
         select(id: selection)
     }
 
@@ -295,11 +319,15 @@ final class ConfigWindowModel: ObservableObject {
     func confirmDelete() {
         guard let target = deleteTarget else { return }
         deleteTarget = nil
-        let neighbor = neighborId(of: target.id)
-        appState.supervisor.deleteProgram(id: target.id) {
+        let deletingCurrent = currentId == target.id
+        let neighbor = deletingCurrent ? neighborId(of: target.id) : nil
+        appState.supervisor.deleteProgram(id: target.id) { [weak self] in
             Task { @MainActor in
-                self.setDraft(nil, baseline: nil)
-                self.select(id: neighbor)
+                guard let self else { return }
+                if deletingCurrent && self.currentId == target.id {
+                    self.setDraft(nil, baseline: nil)
+                    self.select(id: neighbor)
+                }
             }
         }
     }
@@ -356,7 +384,8 @@ final class ConfigWindowModel: ObservableObject {
         if draft.id != 0 {
             names.remove(appState.program(id: draft.id)?.program.name ?? "")
         }
-        errors = ProgramValidator.validate(draft, existingNames: names)
+        let pathEnv = draft.environment["PATH"]?.value ?? basePath
+        errors = ProgramValidator.validate(draft, existingNames: names, pathEnv: pathEnv)
     }
 
     private func uniqueName(base: String) -> String {

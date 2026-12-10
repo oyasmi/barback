@@ -66,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         supervisor.onSnapshot = { [weak self] snapshot in
             self?.appState.snapshot = snapshot
             self?.statusItemController.refreshIcon()
+            self?.windowController.refreshLogWindowTitles()
         }
         // Both callbacks fire on the supervisor queue; hop to main before touching the
         // debounce table or AppKit.
@@ -89,6 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(handleSleep), name: NSWorkspace.willSleepNotification, object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(handleScreenSleep), name: NSWorkspace.screensDidSleepNotification, object: nil
         )
         NotificationCenter.default.addObserver(
             self, selector: #selector(handleClockChange), name: .NSSystemClockDidChange, object: nil
@@ -145,7 +149,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     @objc private func handleSleep() {
-        supervisor.suspendCronForSleep()
+        statusItemController.closePanel()
+        supervisor.prepareForSleep()
+    }
+
+    @objc private func handleScreenSleep() {
+        statusItemController.closePanel()
     }
 
     @objc private func handleClockChange() {
@@ -164,17 +173,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             debounceKey = "fatal:\(name)"
             content.title = String(localized: "服务启动失败")
             content.body = String(localized: "\(name) 已进入 FATAL 状态，重试已停止。")
+            content.userInfo = ["programName": name]
         case .unexpectedRestart(let name):
             guard Preferences.notifyRestart else { return }
             debounceKey = "restart:\(name)"
             content.title = String(localized: "服务已重启")
             content.body = String(localized: "\(name) 意外退出，已自动重启。")
+            content.userInfo = ["programName": name]
         case .stopTimeout(let name):
             // Grouped under the FATAL switch: both are "这个服务出问题了" alerts.
             guard Preferences.notifyFatal else { return }
             debounceKey = "stopTimeout:\(name)"
             content.title = String(localized: "停止超时")
             content.body = String(localized: "\(name) 未在期限内退出，已强制终止。")
+            content.userInfo = ["programName": name]
         }
         guard passesDebounce(key: debounceKey) else { return }
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
@@ -186,6 +198,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let content = UNMutableNotificationContent()
         content.title = program.name
         content.body = "\(outcome.displayText) · \(String(format: "%.1fs", duration))"
+        content.userInfo = ["programId": NSNumber(value: program.id), "programName": program.name]
         // Deliberately not debounced: a one-shot only finishes because someone ran it, so
         // dropping the second result inside the window would just lose an answer.
         let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
@@ -196,11 +209,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// restart storm produces one banner instead of one per crash (requirements.md APP-4).
     private func passesDebounce(key: String) -> Bool {
         let now = Date()
-        if let last = lastNotified[key], now.timeIntervalSince(last) < Preferences.notifyDebounce {
+        let window = Preferences.notifyDebounce
+        if let last = lastNotified[key], now.timeIntervalSince(last) < window {
             return false
         }
         lastNotified[key] = now
+        if lastNotified.count > 64 {
+            let retention = max(window * 2, 3600)
+            lastNotified = lastNotified.filter { now.timeIntervalSince($0.value) < retention }
+        }
         return true
+    }
+
+    private func openNotificationTarget(programId: Int64?, programName: String?) {
+        if let programId, appState.program(id: programId) != nil {
+            windowController.showLogWindow(programId: programId)
+            return
+        }
+        if let programName,
+           let match = appState.snapshot.programs.first(where: { $0.program.name == programName }) {
+            windowController.showLogWindow(programId: match.id)
+            return
+        }
+        windowController.showEventsWindow()
     }
 
     // MARK: - Termination (design.md §3.6)
@@ -217,6 +248,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             alert.informativeText = String(localized: "重启将停止 \(activeCount) 个正在运行的程序，开启了自动启动的服务会在重启后重新拉起。")
             alert.addButton(withTitle: String(localized: "重启"))
             alert.addButton(withTitle: String(localized: "取消"))
+            alert.buttons[0].keyEquivalent = ""
+            alert.buttons[1].keyEquivalent = "\r"
+            NSApp.activate()
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
         relaunchAfterTermination = true
@@ -236,6 +270,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     alert.informativeText = String(localized: "退出将终止它们。")
                     alert.addButton(withTitle: String(localized: "退出"))
                     alert.addButton(withTitle: String(localized: "取消"))
+                    alert.buttons[0].keyEquivalent = ""
+                    alert.buttons[1].keyEquivalent = "\r"
+                    NSApp.activate()
                     guard alert.runModal() == .alertFirstButtonReturn else {
                         self.relaunchAfterTermination = false
                         NSApp.reply(toApplicationShouldTerminate: false)
@@ -258,6 +295,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 extension AppDelegate: UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void) {
         completionHandler([.banner, .sound])
+    }
+
+    nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
+        let userInfo = response.notification.request.content.userInfo
+        let programId = (userInfo["programId"] as? NSNumber)?.int64Value
+        let programName = userInfo["programName"] as? String
+        DispatchQueue.main.async { [weak self] in
+            MainActor.assumeIsolated {
+                self?.openNotificationTarget(programId: programId, programName: programName)
+            }
+        }
+        completionHandler()
     }
 }
 

@@ -82,18 +82,31 @@ public struct CronExpression: Sendable {
         // February 29 can be eight years apart across a non-leap century (2100).
         guard let limit = calendar.date(byAdding: .year, value: 8, to: day) else { return nil }
         let current = calendar.dateComponents([.hour, .minute], from: date)
+        guard let currentHour = current.hour, let currentMinute = current.minute else { return nil }
         while day <= limit {
             guard let interval = calendar.dateInterval(of: .day, for: day) else { return nil }
             let components = calendar.dateComponents([.month, .day, .weekday], from: day)
-            let dom = days.values.contains(components.day!)
-            let dow = weekdays.values.contains(components.weekday! - 1)
+            guard let month = components.month, let dayOfMonth = components.day, let weekday = components.weekday else {
+                day = interval.end
+                continue
+            }
+            if !months.values.contains(month) {
+                if let monthInterval = calendar.dateInterval(of: .month, for: day), monthInterval.end > day {
+                    day = monthInterval.end
+                } else {
+                    day = interval.end
+                }
+                continue
+            }
+            let dom = days.values.contains(dayOfMonth)
+            let dow = weekdays.values.contains(weekday - 1)
             let dayMatches = days.wildcard || weekdays.wildcard ? dom && dow : dom || dow
-            if months.values.contains(components.month!), dayMatches {
+            if dayMatches {
                 for hour in hours.values {
-                    if day == firstDay, hour < current.hour! { continue }
+                    if day == firstDay, hour < currentHour { continue }
                     for minute in minutes.values {
                         if day == firstDay,
-                           hour * 60 + minute < current.hour! * 60 + current.minute! { continue }
+                           hour * 60 + minute < currentHour * 60 + currentMinute { continue }
                         guard let candidate = calendar.date(
                             bySettingHour: hour, minute: minute, second: 0, of: day,
                             matchingPolicy: .strict, repeatedTimePolicy: .first, direction: .forward
