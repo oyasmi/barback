@@ -167,7 +167,7 @@ public enum LogManager {
     /// avoids copying multi-megabyte logs when no live fd needs to stay attached to the inode.
     public static func rotateByRename(path: String, backups: Int) throws -> Bool {
         var st = stat()
-        guard Darwin.stat(path, &st) == 0, st.st_size > 0 else { return false }
+        guard Darwin.fstatat(AT_FDCWD, path, &st, 0) == 0, st.st_size > 0 else { return false }
         let fm = FileManager.default
         if backups > 0 {
             var isDir: ObjCBool = false
@@ -218,7 +218,7 @@ public enum LogManager {
     public static func rotateIfNeeded(path: String, maxBytes: Int64, backups: Int, force: Bool = false) throws -> Bool {
         guard force || maxBytes > 0 else { return false }
         var st = stat()
-        guard Darwin.stat(path, &st) == 0 else { return false }
+        guard Darwin.fstatat(AT_FDCWD, path, &st, 0) == 0 else { return false }
         let size = Int64(st.st_size)
         guard force ? size > 0 : size >= maxBytes else { return false }
 

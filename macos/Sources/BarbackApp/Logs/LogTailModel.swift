@@ -451,7 +451,7 @@ final class LogTailModel: ObservableObject {
 
         private static func inodeOf(_ path: String) -> UInt64? {
             var st = stat()
-            guard Darwin.stat(path, &st) == 0 else { return nil }
+            guard Darwin.fstatat(AT_FDCWD, path, &st, 0) == 0 else { return nil }
             return UInt64(st.st_ino)
         }
     }

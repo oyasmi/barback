@@ -46,8 +46,8 @@ struct LogManagerRotationTests {
         #expect(try String(contentsOfFile: path + ".2") == "ONE")
         #expect(try String(contentsOfFile: path + ".1") == "LIVE")
         #expect(try String(contentsOfFile: path).contains("rotated"))
-        #expect(!try String(contentsOfFile: path).contains("TWO"))
-        #expect(!try String(contentsOfFile: path + ".1").contains("TWO"))
+        #expect(try String(contentsOfFile: path).contains("TWO") == false)
+        #expect(try String(contentsOfFile: path + ".1").contains("TWO") == false)
     }
 
     @Test func zeroBackupsTruncatesWithoutWritingACopy() throws {
@@ -56,7 +56,7 @@ struct LogManagerRotationTests {
         #expect(try LogManager.rotateIfNeeded(path: path, maxBytes: 1, backups: 0) == true)
         #expect(!FileManager.default.fileExists(atPath: path + ".1"))
         #expect(try String(contentsOfFile: path).contains("rotated"))
-        #expect(!try String(contentsOfFile: path).contains("LIVE"))
+        #expect(try String(contentsOfFile: path).contains("LIVE") == false)
     }
 
     @Test func aFailedBackupLeavesTheOriginalBytesInPlace() throws {
