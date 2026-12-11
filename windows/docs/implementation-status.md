@@ -101,7 +101,7 @@ dotnet build Barback.sln -c Release -p:Platform=ARM64 -p:WindowsAppSDKSelfContai
 | 维护 | 输出文件删除移出数据库锁（独立 `outputGate`），只在读工作清单和提交时持锁 | 既有 Maintain/Delete 用例 | 大量输出目录的维护期间启动延迟 |
 | 日志视图 | 首次打开从末尾 256 KiB 开始；自动换行；Cascadia Mono 回退；全文搜索结果带匹配行片段 | — | 10 MiB 分段打开速度 |
 | 小项 | 时间解析固定 InvariantCulture；无效语言设置不再阻止启动并设置后台线程 UI 文化；`LogCollector` 重试用单调时钟；会话结束超时写日志；参数末尾空行不再变成空参数 | 既有用例 | — |
-| 界面 | 可拖动并记忆的详情栏（默认 55%）；Segoe Fluent Icons 统一图标；主题化对话框替换 12 处 MessageBox（启动早期 4 处保留）；底栏显示存储状态与输出占用；托盘品牌图标加状态角标 | — | 全部（需 `test-ui.ps1` 与截图核对） |
+| 界面 | 可拖动并记忆的详情栏（默认 55%）；Segoe Fluent Icons 统一图标；主题化对话框替换 12 处 MessageBox（启动早期 4 处保留）；底栏显示存储状态与输出占用；托盘品牌图标加状态角标；Barback Palette v2（30 项语义画刷、暗色 Elevation=Lighter 修复、专用日志画布、一次性命令执行中蓝色、高对比度选中前景修复）、DWM 原生标题栏暗色同步、托盘右键菜单主题渲染器及设置页三态外观预览卡片（见 `docs/appearance-theme-spec.md`） | — | 全部（需在真实 Windows 运行 `build.ps1` / `test.ps1` / `test-ui.ps1` 与深浅/高对比截图核对） |
 
 ## 实现范围与仍需完成的产品核对
 
