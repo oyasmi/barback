@@ -16,6 +16,13 @@ try
     var protocol = new HostProtocol(pipe); var launch = await protocol.ReadAsync(deadline.Token).ConfigureAwait(false);
     if (launch.Type != "Launch" || launch.Launch is null || launch.Environment is null) return 4;
     var s = launch.Launch; var (exe, command) = WindowsCommandLine.Build(s, Environment.SystemDirectory);
+    // Align the hidden console code page with the configured log code page so PowerShell 5.1 / cmd output matches the default UTF-8 viewer.
+    // Skip UTF-16/UTF-32 code pages (not valid console code pages); best-effort so an unsupported CP never blocks launch.
+    if (s.EncodingCodePage is > 0 and not (1200 or 1201 or 12000 or 12001))
+    {
+        _ = Native.SetConsoleOutputCP((uint)s.EncodingCodePage);
+        _ = Native.SetConsoleCP((uint)s.EncodingCodePage);
+    }
     nint input = Native.GetStdHandle(-10), output = Native.GetStdHandle(-11), error = Native.GetStdHandle(-12);
     Native.Check(Native.SetHandleInformation(input, 1, 1)); Native.Check(Native.SetHandleInformation(output, 1, 1)); Native.Check(Native.SetHandleInformation(error, 1, 1));
     var target = Native.Create(exe, command, s.WorkingDirectory, launch.Environment, null, input, output, error, Native.NewGroup);

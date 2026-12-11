@@ -108,4 +108,50 @@ public class LogLineBufferTests
         Assert.Equal(["你好，世界 😀", "line2"], buffer.Lines);
         Assert.Equal("a\u001bb", new IncrementalLogDecoder(65001).Decode("a\u001bb"u8)); // ESC is no longer rewritten to a visible symbol
     }
+    [Fact]
+    public void Utf8DecoderWithFallbackDecodesGbkAndUtf8WithoutCorruptingSplitCharacters()
+    {
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        var gbk = Encoding.GetEncoding(936);
+        var utf8 = Encoding.UTF8;
+
+        // GBK line starting with "一" (D2 BB, which happens to be valid 2-byte UTF-8 U+04BB) must fall back as a whole line.
+        var gbkOnly = gbk.GetBytes("中文输出\r\n一个测试\r\n");
+        var decoder = new IncrementalLogDecoder(65001, fallbackCodePage: 936);
+        var buffer = new LogLineBuffer();
+        buffer.Append(decoder.Decode(gbkOnly));
+        Assert.Equal(["中文输出", "一个测试"], buffer.Lines);
+
+        // Mixed UTF-8 and GBK lines in one stream both decode cleanly.
+        var mixed = utf8.GetBytes("UTF8 你好\n").Concat(gbk.GetBytes("GBK 中文输出\n")).Concat(utf8.GetBytes("UTF8 再次正常 😀\n")).ToArray();
+        var mixedDecoder = new IncrementalLogDecoder(65001, fallbackCodePage: 936);
+        var mixedBuffer = new LogLineBuffer();
+        mixedBuffer.Append(mixedDecoder.Decode(mixed));
+        Assert.Equal(["UTF8 你好", "GBK 中文输出", "UTF8 再次正常 😀"], mixedBuffer.Lines);
+
+        // Split UTF-8 multi-byte characters across reads must NOT falsely trigger GBK fallback.
+        var utf8Bytes = utf8.GetBytes("中文测试 😀\n第二行\n");
+        var splitUtf8 = new IncrementalLogDecoder(65001, fallbackCodePage: 936);
+        var splitUtf8Buffer = new LogLineBuffer();
+        for (int i = 0; i < utf8Bytes.Length; i += 2) splitUtf8Buffer.Append(splitUtf8.Decode(utf8Bytes.AsSpan(i, Math.Min(2, utf8Bytes.Length - i))));
+        Assert.Equal(["中文测试 😀", "第二行"], splitUtf8Buffer.Lines);
+
+        // Split GBK multi-byte characters across reads stay intact.
+        var gbkSplitBytes = gbk.GetBytes("日志中文输出测试\n第二行中文\n");
+        var splitGbk = new IncrementalLogDecoder(65001, fallbackCodePage: 936);
+        var splitGbkBuffer = new LogLineBuffer();
+        for (int i = 0; i < gbkSplitBytes.Length; i += 3) splitGbkBuffer.Append(splitGbk.Decode(gbkSplitBytes.AsSpan(i, Math.Min(3, gbkSplitBytes.Length - i))));
+        Assert.Equal(["日志中文输出测试", "第二行中文"], splitGbkBuffer.Lines);
+
+        // Tail-open landing mid-UTF-8-character recovers on the very next line instead of locking into fallback.
+        var midChar = utf8.GetBytes("首行中文\n正常后续中文\n")[1..];
+        var tailDecoder = new IncrementalLogDecoder(65001, fallbackCodePage: 936);
+        var tailBuffer = new LogLineBuffer();
+        tailBuffer.Append(tailDecoder.Decode(midChar));
+        Assert.Equal("正常后续中文", tailBuffer.Lines[^1]);
+
+        // Explicit non-UTF-8 code page ignores fallback and decodes strictly as configured.
+        var explicitGbk = new IncrementalLogDecoder(936, fallbackCodePage: 65001);
+        Assert.Equal("中文输出", explicitGbk.Decode(gbk.GetBytes("中文输出")));
+    }
 }

@@ -924,4 +924,109 @@ Active processes will stop. Configuration, execution history, and application-ow
   <data name="BackupFile" xml:space="preserve">
     <value>Configuration backup file</value>
   </data>
+  <data name="FieldErrorFormat" xml:space="preserve">
+    <value>{0}: {1}</value>
+  </data>
+  <data name="ValidationNameLength" xml:space="preserve">
+    <value>Name must contain 1–200 characters.</value>
+  </data>
+  <data name="ValidationNulNotAllowed" xml:space="preserve">
+    <value>NUL is not allowed.</value>
+  </data>
+  <data name="ValidationStopWaitRange" xml:space="preserve">
+    <value>Use 0–300 seconds.</value>
+  </data>
+  <data name="ValidationStartSecondsRange" xml:space="preserve">
+    <value>Use 0–3600 seconds.</value>
+  </data>
+  <data name="ValidationStartRetriesRange" xml:space="preserve">
+    <value>Use 0–100 retries.</value>
+  </data>
+  <data name="ValidationTimeoutRange" xml:space="preserve">
+    <value>Timeout must be non-negative.</value>
+  </data>
+  <data name="ValidationBackoffRange" xml:space="preserve">
+    <value>Invalid backoff range.</value>
+  </data>
+  <data name="ValidationStormLimits" xml:space="preserve">
+    <value>Invalid storm limits.</value>
+  </data>
+  <data name="ValidationHistoryLimits" xml:space="preserve">
+    <value>Invalid exit codes or history limit.</value>
+  </data>
+  <data name="ValidationLogBudget" xml:space="preserve">
+    <value>Invalid log budget.</value>
+  </data>
+  <data name="ValidationLogBudgetTooLarge" xml:space="preserve">
+    <value>Log budget too large: reduce the segment size or count.</value>
+  </data>
+  <data name="ValidationEncodingUnsupported" xml:space="preserve">
+    <value>Unsupported encoding.</value>
+  </data>
+  <data name="ValidationEnvNameInvalid" xml:space="preserve">
+    <value>Invalid variable name.</value>
+  </data>
+  <data name="ValidationEnvNameDuplicate" xml:space="preserve">
+    <value>Duplicate variable name (case insensitive).</value>
+  </data>
+  <data name="ValidationEnvNeedsReentry" xml:space="preserve">
+    <value>Sensitive value requires re-entry for this Windows account.</value>
+  </data>
+  <data name="ValidationWorkingDirectory" xml:space="preserve">
+    <value>Choose an existing absolute directory.</value>
+  </data>
+  <data name="ValidationExecutable" xml:space="preserve">
+    <value>Choose an existing absolute .exe path.</value>
+  </data>
+  <data name="ValidationScriptPath" xml:space="preserve">
+    <value>Choose an existing absolute script path.</value>
+  </data>
+  <data name="ValidationScriptText" xml:space="preserve">
+    <value>Enter explicit shell command text.</value>
+  </data>
+  <data name="ValidationCmdLocalDirectory" xml:space="preserve">
+    <value>cmd requires a local working directory.</value>
+  </data>
+  <data name="ValidationEnvNameInvalidOrDuplicate" xml:space="preserve">
+    <value>Invalid or duplicate variable name.</value>
+  </data>
+  <data name="ValidationEnvNameWhitespace" xml:space="preserve">
+    <value>Variable name must not start or end with whitespace.</value>
+  </data>
+  <data name="ErrorStartupRetriesExhausted" xml:space="preserve">
+    <value>Startup retries exhausted.</value>
+  </data>
+  <data name="ErrorRestartStormLimit" xml:space="preserve">
+    <value>Automatic restart storm limit reached.</value>
+  </data>
+  <data name="ErrorPersistedRestartStormLimit" xml:space="preserve">
+    <value>Persisted automatic restart storm limit reached.</value>
+  </data>
+  <data name="ErrorUnresolvedProcess" xml:space="preserve">
+    <value>Previous process (PID {0}) may still be running; verify before retrying.</value>
+  </data>
+  <data name="ErrorCleanupUnconfirmed" xml:space="preserve">
+    <value>Process tree cleanup could not be confirmed; retry cleanup.</value>
+  </data>
+  <data name="ErrorFailedLaunchCleanupUnconfirmed" xml:space="preserve">
+    <value>Failed launch cleanup could not be confirmed.</value>
+  </data>
+  <data name="ErrorDeleteRequiresStop" xml:space="preserve">
+    <value>Stop and confirm cleanup before deleting.</value>
+  </data>
+  <data name="ErrorExitCleanupUnconfirmed" xml:space="preserve">
+    <value>Cleanup is not confirmed; retry cleanup before exiting. Run records remain interrupted.</value>
+  </data>
+  <data name="ErrorConfigurationConflict" xml:space="preserve">
+    <value>Configuration version conflict. Preserve your draft and reload before saving.</value>
+  </data>
+  <data name="ErrorDuplicateProgramName" xml:space="preserve">
+    <value>A program with this name already exists: {0}</value>
+  </data>
+  <data name="StopSummary" xml:space="preserve">
+    <value>{0} · {1}s</value>
+  </data>
+  <data name="PowerShellStopHint" xml:space="preserve">
+    <value>Windows PowerShell 5.1 does not respond to Ctrl+Break and will be terminated after the grace period. The default grace period is shortened to 2 seconds; choose immediate forced termination to stop right away.</value>
+  </data>
 </root>

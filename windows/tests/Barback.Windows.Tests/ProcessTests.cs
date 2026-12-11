@@ -155,4 +155,21 @@ public sealed class ProcessTests
         }
         finally { Directory.Delete(root, true); }
     }
+    [WindowsFact]
+    public async Task ConsoleHostAlignsConsoleOutputCodePageWithUtf8Default()
+    {
+        var root = Temp();
+        try
+        {
+            var spec = new LaunchSpec { Mode = ExecutionMode.Cmd, ScriptText = "echo 中文输出", WorkingDirectory = root, StopMode = StopMode.ConsoleBreakThenTerminate, EncodingCodePage = 65001 };
+            await using (var run = await new WindowsProcessHost(ConsoleHost).PrepareAsync(Guid.NewGuid(), spec, root, _ => { }, null, CancellationToken.None))
+            {
+                await run.ActivateAsync(CancellationToken.None);
+                Assert.Equal(0u, await run.Exit.WaitAsync(TimeSpan.FromSeconds(15)));
+                Assert.True(await run.CleanAsync(CancellationToken.None));
+            }
+            Assert.Contains("中文输出", await File.ReadAllTextAsync(Path.Combine(root, "stdout.log"), System.Text.Encoding.UTF8));
+        }
+        finally { Directory.Delete(root, true); }
+    }
 }

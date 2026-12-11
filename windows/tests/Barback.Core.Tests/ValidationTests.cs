@@ -225,4 +225,58 @@ public class ValidationTests
         }
         finally { Directory.Delete(root, true); }
     }
+
+    [Fact]
+    public void LaunchSpecDefaultStopWaitIsShortenedForPowerShellModes()
+    {
+        Assert.Equal(10, LaunchSpec.DefaultStopWaitSeconds(ExecutionMode.Direct));
+        Assert.Equal(10, LaunchSpec.DefaultStopWaitSeconds(ExecutionMode.Cmd));
+        Assert.Equal(2, LaunchSpec.DefaultStopWaitSeconds(ExecutionMode.PowerShellFile));
+        Assert.Equal(2, LaunchSpec.DefaultStopWaitSeconds(ExecutionMode.PowerShellText));
+    }
+
+    [Fact]
+    public void LocalizationResourcesHaveExactParityAndCoverAllValidationAndCoreErrorCodes()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir is not null && !Directory.Exists(Path.Combine(dir.FullName, "src", "Barback.App", "Resources"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        var resourcesDir = Path.Combine(dir!.FullName, "src", "Barback.App", "Resources");
+        static HashSet<string> Keys(string path)
+        {
+            var doc = System.Xml.Linq.XDocument.Load(path);
+            var list = doc.Root!.Elements("data").Select(e => e.Attribute("name")!.Value).ToList();
+            Assert.Equal(list.Count, list.Distinct(StringComparer.Ordinal).Count());
+            return [.. list];
+        }
+        var en = Keys(Path.Combine(resourcesDir, "Strings.resx"));
+        var zh = Keys(Path.Combine(resourcesDir, "Strings.zh-Hans.resx"));
+        Assert.Equal(en, zh);
+
+        // Every CoreErrorCodes constant must exist in both resource files.
+        var coreCodes = typeof(CoreErrorCodes).GetFields(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Select(f => (string)f.GetRawConstantValue()!).ToArray();
+        Assert.NotEmpty(coreCodes);
+        foreach (var code in coreCodes) Assert.Contains(code, en);
+
+        // Exercise every validation path and confirm both Field and Code exist in resx.
+        var samples = new List<FieldError>();
+        samples.AddRange(ConfigurationValidator.Validate(Off() with { Name = "" }, false));
+        samples.AddRange(ConfigurationValidator.Validate(Off() with { Name = "a\0b" }, false));
+        samples.AddRange(ConfigurationValidator.Validate(Off(new() { Arguments = ["a\0"] }), false));
+        samples.AddRange(ConfigurationValidator.Validate(Off(new() { StopWaitSeconds = -1, EncodingCodePage = 999999, LogSegmentBytes = 1, LogSegments = 99 }), false));
+        samples.AddRange(ConfigurationValidator.Validate(Off(new() { LogSegmentBytes = 256L * 1024 * 1024, LogSegments = 2 }), false));
+        samples.AddRange(ConfigurationValidator.Validate(Off(policy: new() { StartSeconds = -1, StartRetries = -1, TimeoutSeconds = -1, BackoffBaseSeconds = 0, StormLimit = 0, ExpectedCodes = [] }), false));
+        samples.AddRange(ConfigurationValidator.Validate(Off(new() { Environment = [new("", "1"), new("A", "1"), new("a", "2"), new("B", "x\0y"), new("S", null, Sensitive: true, NeedsInput: true)] }) with { Enabled = true }, true));
+        samples.AddRange(ConfigurationValidator.Validate(Off(new() { Mode = ExecutionMode.PowerShellFile, WorkingDirectory = "rel", Executable = "rel", ScriptPath = "rel" }), true));
+        samples.AddRange(ConfigurationValidator.Validate(Off(new() { Mode = ExecutionMode.Cmd, WorkingDirectory = @"\\server\share", ScriptText = "" }), true));
+        samples.AddRange(EnvironmentDraft.Parse("=v\n A=1\nB=x\0y").Errors);
+        Assert.NotEmpty(samples);
+        foreach (var error in samples)
+        {
+            Assert.False(string.IsNullOrWhiteSpace(error.Code), $"Missing Code for {error.Field}: {error.Message}");
+            Assert.Contains(error.Code!, en);
+            Assert.Contains(error.Field, en);
+        }
+    }
 }

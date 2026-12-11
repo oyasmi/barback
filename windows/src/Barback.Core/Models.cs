@@ -9,6 +9,9 @@ public enum EndReason { Natural, UserStop, Timeout, Forced, AppInterrupted, Spaw
 public sealed record EnvironmentEntry(string Key, string? Value, bool Sensitive = false, bool Remove = false, bool NeedsInput = false);
 public sealed record LaunchSpec
 {
+    public const double StandardStopWaitSeconds = 10, PowerShellStopWaitSeconds = 2;
+    /// <summary>Windows PowerShell 5.1 ignores directed Ctrl+Break, so PowerShell modes use a shorter default grace period.</summary>
+    public static double DefaultStopWaitSeconds(ExecutionMode mode) => mode is ExecutionMode.PowerShellFile or ExecutionMode.PowerShellText ? PowerShellStopWaitSeconds : StandardStopWaitSeconds;
     public ExecutionMode Mode { get; init; }
     public string Executable { get; init; } = "";
     public string[] Arguments { get; init; } = [];
@@ -17,7 +20,7 @@ public sealed record LaunchSpec
     public string WorkingDirectory { get; init; } = "";
     public EnvironmentEntry[] Environment { get; init; } = [];
     public StopMode StopMode { get; init; } = StopMode.ConsoleBreakThenTerminate;
-    public double StopWaitSeconds { get; init; } = 10;
+    public double StopWaitSeconds { get; init; } = StandardStopWaitSeconds;
     public int EncodingCodePage { get; init; } = 65001;
     public long LogSegmentBytes { get; init; } = 10 * 1024 * 1024;
     public int LogSegments { get; init; } = 3;
@@ -76,7 +79,21 @@ public sealed record RuntimeState
     public bool ResumeAfterAppExit { get; init; }
     public uint? ExitCode { get; init; }
     public string? Error { get; init; }
+    public string? ErrorCode { get; init; }
+    public string[]? ErrorArguments { get; init; }
     public bool Active => RunId is not null;
+}
+/// <summary>Stable resource keys for user-visible core runtime and operation errors; UI resolves them via resx.</summary>
+public static class CoreErrorCodes
+{
+    public const string StartupRetriesExhausted = "ErrorStartupRetriesExhausted";
+    public const string RestartStormLimit = "ErrorRestartStormLimit";
+    public const string PersistedRestartStormLimit = "ErrorPersistedRestartStormLimit";
+    public const string UnresolvedProcess = "ErrorUnresolvedProcess";
+    public const string CleanupUnconfirmed = "ErrorCleanupUnconfirmed";
+    public const string FailedLaunchCleanupUnconfirmed = "ErrorFailedLaunchCleanupUnconfirmed";
+    public const string DeleteRequiresStop = "ErrorDeleteRequiresStop";
+    public const string ExitCleanupUnconfirmed = "ErrorExitCleanupUnconfirmed";
 }
 public sealed record ProgramSnapshot(ProgramConfig Config, RuntimeState Runtime, ProgramConfig? RunConfig = null, int? UnresolvedPid = null);
 public sealed record RunRecord(Guid Id, Guid ProgramId, long Generation, long ConfigVersion, DateTimeOffset Started,

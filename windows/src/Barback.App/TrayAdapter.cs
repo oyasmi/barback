@@ -150,7 +150,7 @@ public sealed class TrayAdapter : IDisposable
         foreach (var snapshot in snapshots)
         {
             var row = rows.FirstOrDefault(r => r.Id == snapshot.Config.Id);
-            if (row is null) { row = new(snapshot, main.PerformPrimaryAsync, ShowMenuAsync, ex => { HidePanel(); _ = main.ShowPageAsync(0); Dialog.Notify(Text.Get("Error") + "\n\n" + ex.Message, DialogTone.Error, main); }); rows.Add(row); }
+            if (row is null) { row = new(snapshot, main.PerformPrimaryAsync, ShowMenuAsync, ex => { HidePanel(); _ = main.ShowPageAsync(0); Dialog.Notify(Text.Get("Error") + "\n\n" + Text.Describe(ex), DialogTone.Error, main); }); rows.Add(row); }
             row.Update(snapshot, clock.Now);
         }
         CollectionViewSource.GetDefaultView(rows).Refresh();

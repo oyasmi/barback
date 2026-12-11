@@ -173,14 +173,113 @@ public sealed class IncrementalLogDecoder
     static IncrementalLogDecoder() => Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
     private readonly Encoding encoding;
     private readonly Decoder decoder;
+    private readonly Encoding? fallbackEncoding;
+    private readonly Decoder? fallbackDecoder;
     private char[] buffer = [];
-    public IncrementalLogDecoder(int codePage) { encoding = Encoding.GetEncoding(codePage); decoder = encoding.GetDecoder(); }
+    private byte[] scratch = [];
+    private readonly byte[] pending = new byte[4];
+    private int pendingLength;
+    private bool lineIsFallback;
+    public IncrementalLogDecoder(int codePage, int? fallbackCodePage = null)
+    {
+        encoding = Encoding.GetEncoding(codePage);
+        decoder = encoding.GetDecoder();
+        if (codePage == 65001 && fallbackCodePage is int fb && fb > 0 && fb != 65001)
+        {
+            try
+            {
+                fallbackEncoding = Encoding.GetEncoding(fb);
+                fallbackDecoder = fallbackEncoding.GetDecoder();
+            }
+            catch (ArgumentException) { }
+            catch (NotSupportedException) { }
+        }
+    }
     public string Decode(ReadOnlySpan<byte> bytes, bool flush = false)
     {
-        if (bytes.IsEmpty && !flush) return "";
-        int needed = encoding.GetMaxCharCount(bytes.Length) + 8;
+        if (bytes.IsEmpty && !flush && pendingLength == 0) return "";
+        if (fallbackDecoder is null)
+        {
+            if (bytes.IsEmpty && !flush) return "";
+            int needed = encoding.GetMaxCharCount(bytes.Length) + 8;
+            if (buffer.Length < needed) buffer = new char[needed];
+            decoder.Convert(bytes, buffer, flush, out _, out var used, out _);
+            return used == 0 ? "" : new string(buffer, 0, used);
+        }
+        ReadOnlySpan<byte> input;
+        if (pendingLength > 0)
+        {
+            int total = pendingLength + bytes.Length;
+            if (scratch.Length < total) scratch = new byte[total];
+            pending.AsSpan(0, pendingLength).CopyTo(scratch);
+            bytes.CopyTo(scratch.AsSpan(pendingLength));
+            pendingLength = 0;
+            input = scratch.AsSpan(0, total);
+        }
+        else input = bytes;
+        if (input.IsEmpty && !flush) return "";
+        var output = new StringBuilder(input.Length);
+        int pos = 0;
+        while (pos < input.Length || (flush && pos == input.Length && lineIsFallback))
+        {
+            if (pos >= input.Length)
+            {
+                DecodeFallback(ReadOnlySpan<byte>.Empty, flush: true, output);
+                lineIsFallback = false;
+                fallbackDecoder.Reset();
+                break;
+            }
+            int nl = input[pos..].IndexOf((byte)'\n');
+            bool endsLine = nl >= 0;
+            int segLen = endsLine ? nl + 1 : input.Length - pos;
+            var segment = input.Slice(pos, segLen);
+            pos += segLen;
+            bool isFinal = endsLine || flush;
+            if (lineIsFallback)
+            {
+                DecodeFallbackLine(segment, endsLine, isFinal, output);
+                if (isFinal) { lineIsFallback = false; fallbackDecoder.Reset(); }
+                continue;
+            }
+            int needed = Math.Max(segment.Length * 2, fallbackEncoding!.GetMaxCharCount(segment.Length)) + 8;
+            if (buffer.Length < needed) buffer = new char[needed];
+            var status = System.Text.Unicode.Utf8.ToUtf16(segment, buffer, out int bytesRead, out int charsWritten, replaceInvalidSequences: false, isFinalBlock: isFinal);
+            if (status == OperationStatus.Done)
+            {
+                if (charsWritten > 0) output.Append(buffer, 0, charsWritten);
+            }
+            else if (status == OperationStatus.NeedMoreData)
+            {
+                if (charsWritten > 0) output.Append(buffer, 0, charsWritten);
+                int rem = segment.Length - bytesRead;
+                segment.Slice(bytesRead, rem).CopyTo(pending);
+                pendingLength = rem;
+            }
+            else
+            {
+                // Invalid UTF-8 anywhere in this line: decode the whole segment with the fallback code page so
+                // DBCS bytes that happen to form a valid UTF-8 prefix (e.g. GBK "一" = D2 BB) are not corrupted.
+                DecodeFallbackLine(segment, endsLine, isFinal, output);
+                if (!isFinal) lineIsFallback = true;
+                else fallbackDecoder.Reset();
+            }
+        }
+        return output.ToString();
+    }
+    private void DecodeFallbackLine(ReadOnlySpan<byte> segment, bool endsLine, bool flush, StringBuilder output)
+    {
+        if (!endsLine) { DecodeFallback(segment, flush, output); return; }
+        // Never let a dangling DBCS lead byte consume the line terminator (CR/LF) during fallback decoding.
+        bool crlf = segment.Length >= 2 && segment[^2] == (byte)'\r';
+        var body = segment[..^(crlf ? 2 : 1)];
+        if (!body.IsEmpty || flush) DecodeFallback(body, flush: true, output);
+        output.Append(crlf ? "\r\n" : "\n");
+    }
+    private void DecodeFallback(ReadOnlySpan<byte> segment, bool flush, StringBuilder output)
+    {
+        int needed = fallbackEncoding!.GetMaxCharCount(segment.Length) + 8;
         if (buffer.Length < needed) buffer = new char[needed];
-        decoder.Convert(bytes, buffer, flush, out _, out var used, out _);
-        return used == 0 ? "" : new string(buffer, 0, used);
+        fallbackDecoder!.Convert(segment, buffer, flush, out _, out int used, out _);
+        if (used > 0) output.Append(buffer, 0, used);
     }
 }

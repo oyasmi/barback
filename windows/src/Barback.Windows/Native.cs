@@ -46,6 +46,11 @@ public static class Native
     [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetHandleInformation(nint handle, uint mask, uint flags);
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)] private static extern SafeFileHandle CreateFileW(string name, uint access, uint share, ref SecurityAttributes attributes, uint creation, uint flags, nint template);
     [DllImport("kernel32.dll")] public static extern nint GetStdHandle(int id);
+    [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetConsoleOutputCP(uint codePage);
+    [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetConsoleCP(uint codePage);
+    [DllImport("kernel32.dll")] public static extern uint GetACP();
+    /// <summary>Returns the Windows system ANSI code page (e.g. 936 on Simplified Chinese Windows), or 0 on non-Windows.</summary>
+    public static int SystemAnsiCodePage() => OperatingSystem.IsWindows() ? (int)GetACP() : 0;
     [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static extern bool GenerateConsoleCtrlEvent(uint type, uint group);
     public delegate bool ConsoleCtrlHandler(uint ctrlType);
     [DllImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static extern bool SetConsoleCtrlHandler(ConsoleCtrlHandler? handler, [MarshalAs(UnmanagedType.Bool)] bool add);

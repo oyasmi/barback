@@ -10,7 +10,8 @@ public class SupervisorFailureTests
         {
             var store = new MemoryStore(); var config = SupervisorFixture.Config(root) with { Launch = new() { Executable = Path.Combine(root, "missing.exe"), WorkingDirectory = root } }; store.Configs.Add(config);
             await using var supervisor = new Supervisor(store, new FakeHost(store), new ActorClock(), root); await supervisor.InitializeAsync();
-            await Assert.ThrowsAsync<ArgumentException>(() => supervisor.SendAsync(config.Id, Signal.Start));
+            var ex = await Assert.ThrowsAsync<ConfigurationValidationException>(() => supervisor.SendAsync(config.Id, Signal.Start));
+            Assert.Contains(ex.Errors, e => e.Field == "Executable" && e.Code == "ValidationExecutable");
             Assert.Null(supervisor.StorageError);
         }
         finally { Directory.Delete(root, true); }

@@ -82,9 +82,10 @@ public sealed class LogView : UserControl, IDisposable
     /// a rotated successor or the next run's file is read from its beginning so nothing new is skipped.</summary>
     private bool tailOnOpen = true;
     private (string Directory, int Encoding, string Label)? pendingSwitch;
+    private static IncrementalLogDecoder CreateDecoder(int codePage) => new(codePage, codePage == 65001 ? Native.SystemAnsiCodePage() : null);
     public LogView(string directory, int encoding, bool isLive = true)
     {
-        this.directory = directory; this.encoding = encoding; this.isLive = isLive; decoder = new(encoding);
+        this.directory = directory; this.encoding = encoding; this.isLive = isLive; decoder = CreateDecoder(encoding);
         status.Style = (Style)FindResource("Caption"); search.Style = (Style)FindResource("WorkbenchInput");
         status.SetValue(System.Windows.Automation.AutomationProperties.LiveSettingProperty, System.Windows.Automation.AutomationLiveSetting.Polite);
         search.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("SearchLoaded")); search.ToolTip = Text.Get("SearchLoaded");
@@ -244,7 +245,7 @@ public sealed class LogView : UserControl, IDisposable
     {
         if (pendingSwitch is not var (newDirectory, newEncoding, label)) return;
         pendingSwitch = null; tailOnOpen = false; // a new run's output is shown from its first line
-        current?.Dispose(); current = null; directory = newDirectory; encoding = newEncoding; decoder = new(newEncoding);
+        current?.Dispose(); current = null; directory = newDirectory; encoding = newEncoding; decoder = CreateDecoder(newEncoding);
         buffer.AppendMarker("──── " + label + " ────"); SyncView();
     }
     private void ResetView()
@@ -346,7 +347,7 @@ public sealed class LogView : UserControl, IDisposable
                     if (behind > SkipThresholdBytes)
                     {
                         long start = file.Length - SkipThresholdBytes; if (encoding is 1200 or 1201) start -= start % 2;
-                        long skipped = start - file.Position; file.Position = start; decoder = new(encoding);
+                        long skipped = start - file.Position; file.Position = start; decoder = CreateDecoder(encoding);
                         result.Add(new(null, Text.Format("SkippedOutput", Math.Max(1, skipped / 1048576))));
                     }
                     int read = 0, n;
@@ -356,13 +357,13 @@ public sealed class LogView : UserControl, IDisposable
                         result.Add(new(decoder.Decode(readBuffer.AsSpan(0, n)), null));
                     }
                 }
-                if (changedStream) { current?.Dispose(); current = null; decoder = new(encoding); currentStream = selected; }
+                if (changedStream) { current?.Dispose(); current = null; decoder = CreateDecoder(encoding); currentStream = selected; }
                 if (current is not null && identity != nextIdentity)
                 {
                     await ReadChunkAsync(current).ConfigureAwait(false);
                     // Finish draining the renamed segment over successive bounded updates before opening its successor.
                     if (current.Position < current.Length) return (true, hasGaps, result);
-                    current.Dispose(); current = null; decoder = new(encoding); result.Add(new(null, Text.Get("LogRotated")));
+                    current.Dispose(); current = null; decoder = CreateDecoder(encoding); result.Add(new(null, Text.Get("LogRotated")));
                 }
                 if (current is null)
                 {
@@ -371,7 +372,7 @@ public sealed class LogView : UserControl, IDisposable
                     if (openAtTail && current.Length > InitialTailBytes)
                     {
                         long start = current.Length - InitialTailBytes; if (encoding is 1200 or 1201) start -= start % 2;
-                        current.Position = start; decoder = new(encoding);
+                        current.Position = start; decoder = CreateDecoder(encoding);
                         result.Add(new(null, Text.Format("EarlierOutputHidden", InitialTailBytes / 1024)));
                     }
                 }
@@ -380,7 +381,7 @@ public sealed class LogView : UserControl, IDisposable
             if (closed || (string)stream.SelectedItem != selected) return;
             if (!exists)
             {
-                if (changedStream) { current?.Dispose(); current = null; currentStream = selected; decoder = new(encoding); ResetView(); }
+                if (changedStream) { current?.Dispose(); current = null; currentStream = selected; decoder = CreateDecoder(encoding); ResetView(); }
                 AdvancePollCadence(false);
                 status.Text = Text.Get("NoOutput"); return;
             }

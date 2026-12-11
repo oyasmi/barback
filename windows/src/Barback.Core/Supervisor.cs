@@ -103,17 +103,19 @@ public sealed class Supervisor : IAsyncDisposable
                 Phase = previous.Phase == Phase.Fatal ? Phase.Fatal : previous.Active && c.Kind == ProgramKind.Oneshot ? Phase.Interrupted : Phase.Stopped,
                 Generation = previous.Generation,
                 Error = previous.Phase == Phase.Fatal ? previous.Error : null,
+                ErrorCode = previous.Phase == Phase.Fatal ? previous.ErrorCode : null,
+                ErrorArguments = previous.Phase == Phase.Fatal ? previous.ErrorArguments : null,
                 Restarts = restarts.Select(_ => clock.Now.Active).ToArray(),
                 RestartUtc = restarts
             };
             var remaining = oldRuns.FirstOrDefault(r => r.ProgramId == c.Id && r.Ended is null && r.Pid is int pid && r.CreationTime is long time && host.IsSameProcessAlive(pid, time));
-            if (remaining is not null) { unresolved[c.Id] = (remaining.Pid!.Value, remaining.CreationTime!.Value); states[c.Id] = states[c.Id] with { Phase = Phase.Fatal, Error = UnresolvedMessage(remaining.Pid!.Value) }; continue; }
+            if (remaining is not null) { var unresolvedPid = remaining.Pid!.Value; unresolved[c.Id] = (unresolvedPid, remaining.CreationTime!.Value); states[c.Id] = states[c.Id] with { Phase = Phase.Fatal, Error = UnresolvedMessage(unresolvedPid), ErrorCode = CoreErrorCodes.UnresolvedProcess, ErrorArguments = [unresolvedPid.ToString(System.Globalization.CultureInfo.InvariantCulture)] }; continue; }
             bool recover = !interrupted || previous.ResumeAfterAppExit || (previous.Phase is Phase.Starting or Phase.Running or Phase.Backoff && previous.StopReason is null);
             if (c.Enabled && c.Policy.Autostart && c.Kind == ProgramKind.Service && recover && previous.Phase != Phase.Fatal)
             {
                 // Automatic boot must not reset storm history as explicit manual recovery does.
                 var old = states[c.Id];
-                if (old.Restarts.Length >= c.Policy.StormLimit) { states[c.Id] = old with { Phase = Phase.Fatal, Error = "Persisted automatic restart storm limit reached." }; continue; }
+                if (old.Restarts.Length >= c.Policy.StormLimit) { states[c.Id] = old with { Phase = Phase.Fatal, Error = "Persisted automatic restart storm limit reached.", ErrorCode = CoreErrorCodes.PersistedRestartStormLimit, ErrorArguments = null }; continue; }
                 var t = Reducer.Apply(old, new(Signal.Start), c, clock.Now);
                 states[c.Id] = t.State with { Restarts = old.Restarts, RestartUtc = old.RestartUtc };
                 runConfigs[c.Id] = c; QueueLaunch(c.Id);
@@ -126,7 +128,7 @@ public sealed class Supervisor : IAsyncDisposable
     public async Task SaveAsync(ProgramConfig draft, long expectedVersion)
     {
         var errors = ConfigurationValidator.Validate(draft, false);
-        if (errors.Count != 0) throw new ArgumentException(string.Join("\n", errors.Select(e => $"{e.Field}: {e.Message}")));
+        if (errors.Count != 0) throw new ConfigurationValidationException(errors);
         try
         {
             var saved = await store.SaveAsync(draft, expectedVersion).ConfigureAwait(false);
@@ -143,7 +145,7 @@ public sealed class Supervisor : IAsyncDisposable
     public async Task ImportAsync(IReadOnlyList<ProgramConfig> drafts)
     {
         var safe = drafts.Select(c => c with { Id = Guid.NewGuid(), Version = 0, Enabled = false, Policy = c.Policy with { Autostart = false } }).ToArray();
-        foreach (var c in safe) { var errors = ConfigurationValidator.Validate(c, false); if (errors.Count > 0) throw new ArgumentException(string.Join("\n", errors.Select(e => e.Message))); }
+        foreach (var c in safe) { var errors = ConfigurationValidator.Validate(c, false); if (errors.Count > 0) throw new ConfigurationValidationException(errors); }
         // Fail with the full list of colliding names before anything is written; the store's unique index stays the last line of defence.
         string[] collisions = [];
         await Enqueue(() =>
@@ -164,7 +166,7 @@ public sealed class Supervisor : IAsyncDisposable
         await Enqueue(() =>
         {
             if (!states.TryGetValue(id, out var state)) return Task.CompletedTask; // already gone (deleted elsewhere): nothing to do
-            if (state.Active || state.Phase == Phase.Backoff) throw new InvalidOperationException("Stop and confirm cleanup before deleting.");
+            if (state.Active || state.Phase == Phase.Backoff) throw new LocalizedCoreException(CoreErrorCodes.DeleteRequiresStop, "Stop and confirm cleanup before deleting.");
             deleting.Add(id); exists = true; return Task.CompletedTask;
         }, publishAfter: false).ConfigureAwait(false);
         if (!exists) return;
@@ -185,7 +187,7 @@ public sealed class Supervisor : IAsyncDisposable
         if (exiting && e.Signal is Signal.Start or Signal.Restart) return;
         if (e.Signal is Signal.Start or Signal.Restart && unresolved.TryGetValue(id, out var previousIdentity))
         {
-            if (host.IsSameProcessAlive(previousIdentity.Pid, previousIdentity.Time)) throw new InvalidOperationException(UnresolvedMessage(previousIdentity.Pid));
+            if (host.IsSameProcessAlive(previousIdentity.Pid, previousIdentity.Time)) throw new LocalizedCoreException(CoreErrorCodes.UnresolvedProcess, UnresolvedMessage(previousIdentity.Pid), previousIdentity.Pid.ToString(System.Globalization.CultureInfo.InvariantCulture));
             unresolved.Remove(id);
         }
         if (e.Signal == Signal.ClearFailure) unresolved.Remove(id); // explicit user confirmation that the old process is gone
@@ -195,7 +197,7 @@ public sealed class Supervisor : IAsyncDisposable
         if (e.Signal == Signal.Start && !before.Active && before.Phase != Phase.Backoff)
         {
             var errors = ConfigurationValidator.Validate(config);
-            if (errors.Count > 0) throw new ArgumentException(string.Join("\n", errors.Select(x => x.Message)));
+            if (errors.Count > 0) throw new ConfigurationValidationException(errors);
         }
         var transition = Reducer.Apply(before, e, basis, clock.Now);
         states[id] = transition.State;
@@ -210,7 +212,7 @@ public sealed class Supervisor : IAsyncDisposable
             runConfigs.Remove(id); // drop snapshot of previous decrypted environment once the run ends
             cleaning.Remove(id);
             RequestMaintenance();
-            var runDetail = $"{outcome}; reason={reason}; code={(e.ExitCode is uint code ? $"0x{code:X8}" : "unknown")}";
+            var runDetail = $"{outcome}; reason={reason}; code={(e.ExitCode is uint code ? $"{code} (0x{code:X8})" : "unknown")}";
             Record("RunEnded", id, finished, runDetail);
             // One-shot failures need the user's attention; a service that fails to start is retried and reports Fatal when it gives up.
             if (config.Kind == ProgramKind.Oneshot && outcome is Phase.Failed or Phase.Timeout)
@@ -326,15 +328,16 @@ public sealed class Supervisor : IAsyncDisposable
                 var failedRun = native;
                 bool empty;
                 string cleanupError = "Failed launch cleanup could not be confirmed.";
+                string? cleanupErrorCode = CoreErrorCodes.FailedLaunchCleanupUnconfirmed;
                 try { empty = await failedRun.CleanAsync(CancellationToken.None).ConfigureAwait(false); }
-                catch (Exception cleanupException) { empty = false; cleanupError = cleanupException.Message; Report($"launch cleanup failed for program {id}", cleanupException); }
+                catch (Exception cleanupException) { empty = false; cleanupError = cleanupException.Message; cleanupErrorCode = null; Report($"launch cleanup failed for program {id}", cleanupException); }
                 if (!empty)
                 {
                     Post(async () =>
                     {
                         if (states[id].RunId != state.RunId || states[id].Generation != state.Generation) { try { await failedRun.DisposeAsync().ConfigureAwait(false); } catch { } return; }
                         runs[id] = failedRun;
-                        await ApplyAsync(id, new(Signal.CleanupFailed, state.RunId, state.Generation, Error: cleanupError)).ConfigureAwait(false);
+                        await ApplyAsync(id, new(Signal.CleanupFailed, state.RunId, state.Generation, Error: cleanupError, ErrorCode: cleanupErrorCode)).ConfigureAwait(false);
                     });
                     return;
                 }
@@ -369,7 +372,8 @@ public sealed class Supervisor : IAsyncDisposable
             Post(async () =>
             {
                 cleaning.Remove(id);
-                await ApplyAsync(id, new(empty ? Signal.Cleaned : Signal.CleanupFailed, run.Id, generation, code, error ?? (empty ? null : "Process tree cleanup could not be confirmed; retry cleanup."), Reason: reason)).ConfigureAwait(false);
+                var cleanupErrorCode = !empty && error is null ? CoreErrorCodes.CleanupUnconfirmed : null;
+                await ApplyAsync(id, new(empty ? Signal.Cleaned : Signal.CleanupFailed, run.Id, generation, code, error ?? (empty ? null : "Process tree cleanup could not be confirmed; retry cleanup."), Reason: reason, ErrorCode: cleanupErrorCode)).ConfigureAwait(false);
             });
         }));
     }
@@ -508,7 +512,7 @@ public sealed class Supervisor : IAsyncDisposable
             elapsed.Restart();
             while (Snapshot.Any(s => s.Runtime.Active) && elapsed.Elapsed < (forceBudget ?? TimeSpan.FromSeconds(5))) await Task.Delay(50, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
-            if (Snapshot.Any(s => s.Runtime.Active)) throw new InvalidOperationException("Cleanup is not confirmed; retry cleanup before exiting. Run records remain interrupted.");
+            if (Snapshot.Any(s => s.Runtime.Active)) throw new LocalizedCoreException(CoreErrorCodes.ExitCleanupUnconfirmed, "Cleanup is not confirmed; retry cleanup before exiting. Run records remain interrupted.");
             await FlushWritesAsync().ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             if (StorageError is null && !await store.HasUnfinishedRunsAsync().ConfigureAwait(false)) await store.MarkCleanAsync().ConfigureAwait(false);

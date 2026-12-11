@@ -56,7 +56,7 @@
 
 ### 3.1 C# + .NET 10 LTS + WPF
 
-采用当前 LTS .NET 10；其官方支持周期至 2028-11-14。实施时在 `global.json`、集中包版本文件和锁文件中固定已验证的 SDK 与依赖补丁，不使用浮动版本。[.NET 支持政策](https://dotnet.microsoft.com/en-us/platform/support/policy)
+采用当前 LTS .NET 10；其官方支持周期至 2028-11-14。实施时在 `global.json`（最低 `10.0.203`，允许在 `10.0.x` 特性带内前滚）、集中包版本文件和锁文件中管理已验证的 SDK 基线与依赖补丁，NuGet 依赖严格锁定，不使用浮动包版本。[.NET 支持政策](https://dotnet.microsoft.com/en-us/platform/support/policy)
 
 WPF 适合本项目的数据表格、复杂表单、多窗口、键盘操作和 Win32 集成。使用系统标题栏、系统字体与 WPF 官方 Fluent 主题，按需使用 MVVM；不自行重画窗口边框，也不使用 WebView 承载主体界面。官方 WPF Fluent 主题支持跟随系统深浅色，但高对比度和所有控件的表现仍须实测。[WPF 样式与主题](https://learn.microsoft.com/en-us/dotnet/desktop/wpf/controls/styles-and-templates)
 
@@ -154,7 +154,7 @@ ConsoleHost 是 Console 子系统程序，由 App 用 `CREATE_NEW_CONSOLE` 和�
 
 stdin 默认连接 NUL；不做伪终端、交互输入或密码提示。GUI 程序的 WM_CLOSE、HTTP 停机命令、Ctrl+C/ConPTY 支持后续单独设计。`Process.Kill(entireProcessTree: true)` 不作为主清理机制；它的 WaitForExit 不代表所有后代都已退出。[Process.Kill 文档](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.kill?view=net-10.0)
 
-默认宽限期 10 秒。用户第一次点击“停止”进入停止中，重复点击不重置倒计时；可显式“立即强制终止”。强制终止后 5 秒仍不能确认 Job 清空，保持“清理失败/停止中”并禁止新启动，允许重试清理、导出诊断，不伪造 STOPPED。
+默认宽限期 10 秒；**Windows PowerShell 5.1（`powershell.exe`）不响应定向 `Ctrl+Break`**（已在 Windows 10 PowerShell 5.1 实测确认，不属于优雅停止目标），因此编辑器在切换到 PowerShell 模式时默认将停止宽限期缩短为 2 秒（超时后由 `TerminateJobObject` 清理整树；也可按需改用 `TerminateJob` 立即终止，或为启动了支持 `Ctrl+Break` 子进程的脚本自行调长宽限期）。用户第一次点击“停止”进入停止中，重复点击不重置倒计时；可显式“立即强制终止”。强制终止后 5 秒仍不能确认 Job 清空，保持“清理失败/停止中”并禁止新启动，允许重试清理、导出诊断，不伪造 STOPPED。
 
 ### 4.3 应用关闭、崩溃、登录与电源
 
@@ -268,7 +268,7 @@ Windows 首版使用**原始字节管道 → 异步读取 → 每个流的有界
 
 每流内存缓冲初始预算 1 MiB；磁盘慢、写满或队列溢出时优先继续排空子进程输出，丢弃无法落盘的字节并累计计数，发布一次去抖的“日志不完整”事件。磁盘恢复后写缺口标记，不把丢失伪装成完整日志。默认每 30 秒有界尝试恢复写入（只在故障期间）；不因磁盘阻塞无限积压内存或卡住核心。无输出时不存在这类轮询。需要绝不丢日志的业务不属于首版审计日志保证。
 
-默认 UTF-8 解码，保留原始字节；每个程序可选具体代码页（例如 936）和 UTF-16LE。使用增量解码器保留跨块字符，无效序列标记替换，单行显示最多 64 KiB 后分块，不等到换行才刷新。PowerShell 与旧 cmd 的编码差异在模板中说明，不能仅凭系统区域设置猜测所有程序。已完成的行去除 ANSI CSI/OSC/两字节转义序列及除制表符外的 C0 控制字符，不执行终端转义；单独的 CR 视为终端式覆盖，清空当前未完成行（进度条）；未完成行保持原样，跨读取块的转义序列不会被截断。磁盘上的原始字节不变。
+默认 UTF-8（65001）解码，保留原始字节；每个程序可选具体代码页（例如 936）和 UTF-16LE。`ConsoleHost` 创建目标进程前会对隐藏控制台尽力调用 `SetConsoleOutputCP` / `SetConsoleCP` 对齐程序配置的代码页（跳过 UTF-16/UTF-32），使 PowerShell 5.1 与 cmd 的输出与默认 UTF-8 查看器一致；对于不遵循控制台代码页的程序（例如按系统 ANSI 代码页写管道的 Python，或未经过 `ConsoleHost` 的 `TerminateJob` 模式与历史日志），在默认 65001 下查看器采用按行回退解码：遇到非法 UTF-8 字节时整行回退至 Windows 系统 ANSI 代码页（`GetACP()`），合法 UTF-8 与跨块多字节字符保持 UTF-8，显式指定非 65001 代码页时不触发回退。使用增量解码器保留跨块字符，无效序列标记替换，单行显示最多 64 KiB 后分块，不等到换行才刷新。已完成的行去除 ANSI CSI/OSC/两字节转义序列及除制表符外的 C0 控制字符，不执行终端转义；单独的 CR 视为终端式覆盖，清空当前未完成行（进度条）；未完成行保持原样，跨读取块的转义序列不会被截断。磁盘上的原始字节不变。
 
 新打开的日志视图只从末尾 256 KiB 开始加载（轮转后的新段和服务下一轮的文件从头读）。只在日志页可见时维护最多 10,000 行或 8 MiB 的虚拟化显示缓存（`LogLineBuffer` + 虚拟化 `ListBox`，淘汰至少 10% 一批），磁盘日志继续采集；暂停跟随只暂停滚动。每个刷新周期最多读取 1 MiB，落后超过 8 MiB 时直接跳到尾部并插入“已跳过 N MiB”标记行。服务重启后同一程序的主视图保留上一轮输出并插入运行分隔行；历史模式只显示该 Run。可导出当前分段或全部分段（按时间顺序拼接原始字节）。搜索默认针对已加载内容，全文搜索是可取消的后台流式扫描，界面明确范围。
 

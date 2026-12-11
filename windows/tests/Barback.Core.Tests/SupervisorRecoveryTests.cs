@@ -173,7 +173,8 @@ public class SupervisorRecoveryTests
                 await SupervisorFixture.Until(() => host.Runs.Length == 2 && host.Runs.All(r => r.Activated));
                 var stuckRunId = supervisor.Snapshot.Single(s => s.Config.Id == stuck.Id).Runtime.RunId;
                 host.Runs.Single(r => r.Id == stuckRunId).CleanupFailures = 10;
-                await Assert.ThrowsAsync<InvalidOperationException>(() => supervisor.ShutdownAsync(TimeSpan.FromMilliseconds(150), forceBudget: TimeSpan.FromMilliseconds(150)));
+                var ex = await Assert.ThrowsAsync<LocalizedCoreException>(() => supervisor.ShutdownAsync(TimeSpan.FromMilliseconds(150), forceBudget: TimeSpan.FromMilliseconds(150)));
+                Assert.Equal(CoreErrorCodes.ExitCleanupUnconfirmed, ex.Code);
                 Assert.True(supervisor.Snapshot.Single(s => s.Config.Id == clean.Id).Runtime.ResumeAfterAppExit);
                 foreach (var run in host.Runs) await run.DisposeAsync();
             }
@@ -206,8 +207,8 @@ public class SupervisorRecoveryTests
             var old = new RunRecord(Guid.NewGuid(), service.Id, 1, 1, DateTimeOffset.UtcNow, Pid: 4321, CreationTime: 77); await store.BeginRunAsync(old with { Pid = null, CreationTime = null }); await store.IdentifyRunAsync(old.Id, 4321, 77);
             await using var supervisor = new Supervisor(store, host, new ActorClock(), root); await supervisor.InitializeAsync();
             // RecoverAsync of the fake store does not end old runs, mirroring a crash before the recorder ran.
-            var snapshot = supervisor.Snapshot.Single(); Assert.Equal(Phase.Fatal, snapshot.Runtime.Phase); Assert.Equal(4321, snapshot.UnresolvedPid); Assert.Contains("4321", snapshot.Runtime.Error);
-            var blocked = await Assert.ThrowsAsync<InvalidOperationException>(() => supervisor.SendAsync(service.Id, Signal.Start)); Assert.Contains("4321", blocked.Message);
+            var snapshot = supervisor.Snapshot.Single(); Assert.Equal(Phase.Fatal, snapshot.Runtime.Phase); Assert.Equal(4321, snapshot.UnresolvedPid); Assert.Contains("4321", snapshot.Runtime.Error); Assert.Equal(CoreErrorCodes.UnresolvedProcess, snapshot.Runtime.ErrorCode); Assert.NotNull(snapshot.Runtime.ErrorArguments); Assert.Equal(["4321"], snapshot.Runtime.ErrorArguments);
+            var blocked = await Assert.ThrowsAsync<LocalizedCoreException>(() => supervisor.SendAsync(service.Id, Signal.Start)); Assert.Contains("4321", blocked.Message); Assert.Equal(CoreErrorCodes.UnresolvedProcess, blocked.Code); Assert.Equal(["4321"], blocked.Arguments);
             await supervisor.SendAsync(service.Id, Signal.ClearFailure); Assert.Null(supervisor.Snapshot.Single().UnresolvedPid);
             await supervisor.SendAsync(service.Id, Signal.Start); await SupervisorFixture.Until(() => host.Runs.Length == 1 && host.Runs[0].Activated);
         }

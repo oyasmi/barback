@@ -7,7 +7,8 @@
   <SolidColorBrush x:Key="LineBrush" Color="#E5E8EE"/><SolidColorBrush x:Key="SubtleBorderBrush" Color="#D9DEE7"/>
   <SolidColorBrush x:Key="AccentBrush" Color="#0B66C3"/><SolidColorBrush x:Key="AccentHoverBrush" Color="#0954A5"/><SolidColorBrush x:Key="AccentForegroundBrush" Color="#FFFFFF"/>
   <SolidColorBrush x:Key="SelectedBrush" Color="#E8F2FC"/><SolidColorBrush x:Key="SelectedForegroundBrush" Color="#1C1F24"/>
-  <SolidColorBrush x:Key="SuccessBrush" Color="#157347"/><SolidColorBrush x:Key="ExecutingBrush" Color="#0B66C3"/>
+  <SolidColorBrush x:Key="SuccessBrush" Color="#157347"/><SolidColorBrush x:Key="SuccessSurfaceBrush" Color="#EDF7F1"/><SolidColorBrush x:Key="SuccessBorderBrush" Color="#B7DFC7"/>
+  <SolidColorBrush x:Key="ExecutingBrush" Color="#0B66C3"/>
   <SolidColorBrush x:Key="WarningBrush" Color="#9A5B04"/><SolidColorBrush x:Key="NoticeBrush" Color="#FEF7E6"/><SolidColorBrush x:Key="WarningBorderBrush" Color="#F5D693"/>
   <SolidColorBrush x:Key="DangerBrush" Color="#C22E2A"/>
   <SolidColorBrush x:Key="DangerFillBrush" Color="#C22E2A"/><SolidColorBrush x:Key="DangerFillHoverBrush" Color="#A62420"/><SolidColorBrush x:Key="DangerForegroundBrush" Color="#FFFFFF"/>

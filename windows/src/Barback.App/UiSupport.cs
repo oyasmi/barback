@@ -66,11 +66,12 @@ public sealed class ProgramRow(ProgramSnapshot snapshot, Func<Guid, Task> primar
     private static string FormatDetail(ProgramSnapshot value, ClockReading clock)
     {
         var state = value.Runtime;
-        return state.Error ?? (state.Phase == Phase.Backoff ? Text.Format("RetryIn", Math.Max(0, (int)Math.Ceiling(state.Deadline - clock.Active)), state.StartupFailures)
+        return Text.RuntimeError(state) ?? (state.Phase == Phase.Backoff ? Text.Format("RetryIn", Math.Max(0, (int)Math.Ceiling(state.Deadline - clock.Active)), state.StartupFailures)
             : state.Phase == Phase.Stopping ? Text.Format("StoppingIn", double.IsFinite(state.Deadline) ? Math.Max(0, (int)Math.Ceiling(state.Deadline - clock.Elapsed)) : 0)
             : state.Active ? Text.Format("RunningFor", Duration(clock.Elapsed - state.StartedElapsed))
-            : value.KindLabel() + " · " + (state.ExitCode is uint code ? Text.Format("LastExitCode", code) : Text.Get("ManualRun")));
+            : value.KindLabel() + " · " + (state.ExitCode is uint code ? Text.Format("LastExitCode", Text.FormatExitCode(code)) : Text.Get("ManualRun")));
     }
+    public override string ToString() => $"{Name} · {Status}";
     public void Update(ProgramSnapshot value, ClockReading clock)
     {
         Snapshot = value;
@@ -107,4 +108,5 @@ public sealed record HistoryRow(RunRecord Run, string ProgramName)
     public string DisplayOutcome => Text.Get(Run.Ended is not null && Run.Reason == EndReason.AppShutdown && Run.Outcome is Phase.Stopped or Phase.Cancelled ? "RunStoppedOnExit" : ProgramActionPolicy.Outcome(Run));
     public string DisplayCode => Run.ExitCode is uint code ? $"{code} (0x{code:X8})" : Text.Get("Unknown");
     public string Duration => Run.Ended is DateTimeOffset ended ? ProgramRow.Duration((ended - Run.Started).TotalSeconds) : "—";
+    public override string ToString() => $"{DisplayTime} · {ProgramName} · {DisplayOutcome}";
 }

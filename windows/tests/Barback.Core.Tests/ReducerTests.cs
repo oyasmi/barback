@@ -47,6 +47,19 @@ public class ReducerTests
         var c = Config(policy: RestartPolicy.Always); var s = Running();
         for (int i = 0; i < 10; i++) { var t = Reducer.Apply(s, new(Signal.Cleaned, ExitCode: 1), c, Now); Assert.Equal(Phase.Backoff, t.State.Phase); s = t.State with { Phase = Phase.Running, RunId = Guid.NewGuid() }; }
         Assert.Equal(Phase.Fatal, Reducer.Apply(s, new(Signal.Cleaned, ExitCode: 1), c, Now).State.Phase);
+        var fatal = Reducer.Apply(s, new(Signal.Cleaned, ExitCode: 1), c, Now).State;
+        Assert.Equal(CoreErrorCodes.RestartStormLimit, fatal.ErrorCode);
+        var cleared = Reducer.Apply(fatal, new(Signal.ClearFailure), c, Now).State;
+        Assert.Null(cleared.Error); Assert.Null(cleared.ErrorCode); Assert.Null(cleared.ErrorArguments);
+    }
+    [Fact]
+    public void StartupRetryExhaustionSetsStructuredErrorCodeWhenNoExplicitErrorIsPresent()
+    {
+        var c = Config() with { Policy = new() { StartRetries = 0, StartSeconds = 5 } };
+        var starting = Running() with { Phase = Phase.Starting, StartedActive = Now.Active - 1 };
+        var fatal = Reducer.Apply(starting, new(Signal.Cleaned, ExitCode: 1), c, Now).State;
+        Assert.Equal(Phase.Fatal, fatal.Phase);
+        Assert.Equal(CoreErrorCodes.StartupRetriesExhausted, fatal.ErrorCode);
     }
     [Fact]
     public void ManualStopNeverRestartsAndRepeatedStopKeepsDeadline()

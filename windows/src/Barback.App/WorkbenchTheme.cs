@@ -129,7 +129,6 @@ public static class WorkbenchTheme
         var mode = preference == "System" ? ThemeMode.System : dark ? ThemeMode.Dark : ThemeMode.Light;
         if (application.ThemeMode != mode) { application.ThemeMode = mode; anyChanged = true; }
 #pragma warning restore WPF0001
-
         // Barback semantic palette — WCAG 2.1 AA verified; dark surfaces follow Elevation = Lighter (Log < Shell < Surface < Detail < Hover).
         var names = new[]
         {
@@ -138,7 +137,7 @@ public static class WorkbenchTheme
             "LineBrush", "SubtleBorderBrush",
             "AccentBrush", "AccentHoverBrush", "AccentForegroundBrush",
             "SelectedBrush", "SelectedForegroundBrush",
-            "SuccessBrush", "ExecutingBrush",
+            "SuccessBrush", "SuccessSurfaceBrush", "SuccessBorderBrush", "ExecutingBrush",
             "WarningBrush", "NoticeBrush", "WarningBorderBrush",
             "DangerBrush", "DangerFillBrush", "DangerFillHoverBrush", "DangerForegroundBrush",
             "ErrorSurfaceBrush", "DangerBorderBrush"
@@ -151,7 +150,7 @@ public static class WorkbenchTheme
             "#E5E8EE", "#D9DEE7",
             "#0B66C3", "#0954A5", "#FFFFFF",
             "#E8F2FC", "#1C1F24",
-            "#157347", "#0B66C3",
+            "#157347", "#EDF7F1", "#B7DFC7", "#0B66C3",
             "#9A5B04", "#FEF7E6", "#F5D693",
             "#C22E2A", "#C22E2A", "#A62420", "#FFFFFF",
             "#FDF2F2", "#F3C2C0"
@@ -164,12 +163,11 @@ public static class WorkbenchTheme
             "#2E313B", "#383C48",
             "#5EB0FF", "#78BEFF", "#0E1722",
             "#21364D", "#ECEEF2",
-            "#4ADE97", "#60B5FF",
+            "#4ADE97", "#1A2B22", "#2A523B", "#60B5FF",
             "#F5BA54", "#33291A", "#5E4826",
             "#FF7B78", "#C43632", "#D2413D", "#FFFFFF",
             "#382124", "#66363B"
         };
-
         for (int i = 0; i < names.Length; i++)
         {
             Color color;
@@ -180,7 +178,7 @@ public static class WorkbenchTheme
                     "AccentBrush" or "AccentHoverBrush" or "SelectedBrush" or "ExecutingBrush" => SystemColors.HighlightColor,
                     "AccentForegroundBrush" or "SelectedForegroundBrush" or "DangerForegroundBrush" => SystemColors.HighlightTextColor,
                     "DangerBrush" or "DangerFillBrush" or "DangerFillHoverBrush" or "DangerBorderBrush" => SystemColors.HotTrackColor,
-                    "PrimaryTextBrush" or "SecondaryTextBrush" or "LineBrush" or "SubtleBorderBrush" or "SuccessBrush" or "WarningBrush" or "WarningBorderBrush" => SystemColors.WindowTextColor,
+                    "PrimaryTextBrush" or "SecondaryTextBrush" or "LineBrush" or "SubtleBorderBrush" or "SuccessBrush" or "SuccessBorderBrush" or "WarningBrush" or "WarningBorderBrush" => SystemColors.WindowTextColor,
                     _ => SystemColors.WindowColor
                 };
             }

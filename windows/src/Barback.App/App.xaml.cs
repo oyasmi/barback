@@ -172,7 +172,7 @@ public partial class App : Application
         if (supervisor.Snapshot.Any(s => s.Runtime.Active)) { progress = new(supervisor, budget, cancellation, force); if (MainWindow?.IsVisible == true) progress.Owner = MainWindow; progress.Show(); }
         try { await supervisor.ShutdownAsync(budget, cancellation.Token, force.Task); progress?.Finish(); await supervisor.DisposeAsync(); tray?.Dispose(); shell?.Dispose(); if (store is not null) await store.DisposeAsync(); instance?.Dispose(); instance = null; Shutdown(); }
         catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { exiting = false; }
-        catch (Exception ex) { exiting = false; Dialog.Notify(ex.Message, DialogTone.Error); }
+        catch (Exception ex) { exiting = false; Dialog.Notify(Text.Describe(ex), DialogTone.Error); }
         finally { progress?.Finish(); }
     }
     protected override void OnExit(ExitEventArgs e) { SystemEvents.PowerModeChanged -= OnPowerModeChanged; WorkbenchTheme.Dispose(); instance?.Dispose(); tray?.Dispose(); shell?.Dispose(); base.OnExit(e); }

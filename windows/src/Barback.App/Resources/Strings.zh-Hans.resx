@@ -924,4 +924,109 @@ CPU {1} · 内存 {2} MiB</value>
   <data name="BackupFile" xml:space="preserve">
     <value>配置备份文件</value>
   </data>
+  <data name="FieldErrorFormat" xml:space="preserve">
+    <value>{0}：{1}</value>
+  </data>
+  <data name="ValidationNameLength" xml:space="preserve">
+    <value>名称长度必须在 1–200 个字符之间。</value>
+  </data>
+  <data name="ValidationNulNotAllowed" xml:space="preserve">
+    <value>不允许包含 NUL 字符。</value>
+  </data>
+  <data name="ValidationStopWaitRange" xml:space="preserve">
+    <value>请输入 0–300 之间的秒数。</value>
+  </data>
+  <data name="ValidationStartSecondsRange" xml:space="preserve">
+    <value>请输入 0–3600 之间的秒数。</value>
+  </data>
+  <data name="ValidationStartRetriesRange" xml:space="preserve">
+    <value>请输入 0–100 之间的重试次数。</value>
+  </data>
+  <data name="ValidationTimeoutRange" xml:space="preserve">
+    <value>超时时间不能为负数（且不能超过上限）。</value>
+  </data>
+  <data name="ValidationBackoffRange" xml:space="preserve">
+    <value>退避间隔范围无效。</value>
+  </data>
+  <data name="ValidationStormLimits" xml:space="preserve">
+    <value>崩溃风暴保护参数无效。</value>
+  </data>
+  <data name="ValidationHistoryLimits" xml:space="preserve">
+    <value>预期退出码或历史记录保留次数无效。</value>
+  </data>
+  <data name="ValidationLogBudget" xml:space="preserve">
+    <value>日志分段大小或保留段数超出范围。</value>
+  </data>
+  <data name="ValidationLogBudgetTooLarge" xml:space="preserve">
+    <value>日志总配额过大，请减小分段大小或保留段数。</value>
+  </data>
+  <data name="ValidationEncodingUnsupported" xml:space="preserve">
+    <value>不支持的代码页编码。</value>
+  </data>
+  <data name="ValidationEnvNameInvalid" xml:space="preserve">
+    <value>环境变量名无效。</value>
+  </data>
+  <data name="ValidationEnvNameDuplicate" xml:space="preserve">
+    <value>环境变量名重复（不区分大小写）。</value>
+  </data>
+  <data name="ValidationEnvNeedsReentry" xml:space="preserve">
+    <value>敏感变量需要在当前 Windows 账户下重新输入。</value>
+  </data>
+  <data name="ValidationWorkingDirectory" xml:space="preserve">
+    <value>请选择已存在的绝对目录路径。</value>
+  </data>
+  <data name="ValidationExecutable" xml:space="preserve">
+    <value>请选择已存在的绝对 .exe 路径。</value>
+  </data>
+  <data name="ValidationScriptPath" xml:space="preserve">
+    <value>请选择已存在的绝对脚本路径。</value>
+  </data>
+  <data name="ValidationScriptText" xml:space="preserve">
+    <value>请输入显式的 Shell 命令文本。</value>
+  </data>
+  <data name="ValidationCmdLocalDirectory" xml:space="preserve">
+    <value>cmd 模式需要使用本地工作目录（不支持 UNC 路径）。</value>
+  </data>
+  <data name="ValidationEnvNameInvalidOrDuplicate" xml:space="preserve">
+    <value>环境变量名无效或重复。</value>
+  </data>
+  <data name="ValidationEnvNameWhitespace" xml:space="preserve">
+    <value>环境变量名首尾不能包含空白字符。</value>
+  </data>
+  <data name="ErrorStartupRetriesExhausted" xml:space="preserve">
+    <value>启动重试次数已耗尽。</value>
+  </data>
+  <data name="ErrorRestartStormLimit" xml:space="preserve">
+    <value>已达到自动重启风暴上限，自动重试已停止。</value>
+  </data>
+  <data name="ErrorPersistedRestartStormLimit" xml:space="preserve">
+    <value>重启前已达到自动重启风暴上限，未自动拉起。</value>
+  </data>
+  <data name="ErrorUnresolvedProcess" xml:space="preserve">
+    <value>上次运行的进程（PID {0}）可能仍在运行，请先核实后再重试。</value>
+  </data>
+  <data name="ErrorCleanupUnconfirmed" xml:space="preserve">
+    <value>无法确认进程树已清理完成，请重试清理。</value>
+  </data>
+  <data name="ErrorFailedLaunchCleanupUnconfirmed" xml:space="preserve">
+    <value>启动失败后无法确认残留进程已清理。</value>
+  </data>
+  <data name="ErrorDeleteRequiresStop" xml:space="preserve">
+    <value>请先停止程序并确认清理完成后再删除。</value>
+  </data>
+  <data name="ErrorExitCleanupUnconfirmed" xml:space="preserve">
+    <value>进程清理尚未确认，请先重试清理再退出。运行记录保持中断状态。</value>
+  </data>
+  <data name="ErrorConfigurationConflict" xml:space="preserve">
+    <value>配置版本冲突，请保留草稿并重新加载后再保存。</value>
+  </data>
+  <data name="ErrorDuplicateProgramName" xml:space="preserve">
+    <value>已存在同名程序：{0}</value>
+  </data>
+  <data name="StopSummary" xml:space="preserve">
+    <value>{0} · {1} 秒</value>
+  </data>
+  <data name="PowerShellStopHint" xml:space="preserve">
+    <value>Windows PowerShell 5.1 不响应 Ctrl+Break，停止时会等待宽限期结束后终止进程树。默认宽限期已缩短为 2 秒；如需立即停止，也可选择“立即强制终止进程树”。</value>
+  </data>
 </root>

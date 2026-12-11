@@ -121,12 +121,16 @@ public partial class MainWindow : Window
         }
     }
 
-    private sealed record FilterChoice(string Key, string Label);
+    private sealed record FilterChoice(string Key, string Label)
+    {
+        public override string ToString() => Label;
+    }
     private sealed record EventRow(EventRecord Event, string Name)
     {
         public string Time => Event.At.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.CurrentUICulture);
         public string Title => Text.Get("Event" + Event.Type);
         public string Detail => Event.Detail;
+        public override string ToString() => $"{Time} · {Name} · {Title}";
     }
     private static void AddColumn(DataGrid table, string key, string property, double width = 0) => table.Columns.Add(new DataGridTextColumn
     {
@@ -151,7 +155,7 @@ public partial class MainWindow : Window
     public static async Task RunGuardedAsync(Func<Task> action)
     {
         try { await action(); }
-        catch (Exception ex) { Dialog.Notify(Text.Get("Error") + "\n\n" + ex.Message, DialogTone.Error); }
+        catch (Exception ex) { Dialog.Notify(Text.Get("Error") + "\n\n" + Text.Describe(ex), DialogTone.Error); }
     }
     public static bool Confirm(string key, string confirmKey = "OK", DialogTone tone = DialogTone.Question) => Dialog.Confirm(Text.Get(key), confirmKey, tone);
     private bool Ask(string message, string confirmKey = "OK", DialogTone tone = DialogTone.Question) => Dialog.Confirm(message, confirmKey, tone, this);
@@ -160,7 +164,7 @@ public partial class MainWindow : Window
     {
         if (storageBannerShown) dismissedStorageError = supervisor.StorageError;
         storageBannerShown = false; Message.Tag = null;
-        Message.Text = Text.Get("Error") + "\n" + ex.Message;
+        Message.Text = Text.Get("Error") + "\n" + Text.Describe(ex);
         MessagePanel.Visibility = Visibility.Visible;
     }
     private void DismissMessage(object sender, RoutedEventArgs e)
@@ -425,15 +429,12 @@ public partial class MainWindow : Window
         StorageStatus.ToolTip = error;
         if (store.LogQuota is { } quota)
         {
-            var nextUsage = Text.Format("OutputUsage", FormatSize(quota.UsedBytes), FormatSize(quota.Limit));
+            var nextUsage = Text.Format("OutputUsage", Text.FormatSize(quota.UsedBytes), Text.FormatSize(quota.Limit));
             if (nextUsage != lastQuotaText) { lastQuotaText = nextUsage; OutputUsage.Text = nextUsage; }
             OutputSeparator.Visibility = OutputUsage.Visibility = Visibility.Visible;
         }
         else OutputSeparator.Visibility = OutputUsage.Visibility = Visibility.Collapsed;
     }
-    private static string FormatSize(long bytes) => bytes >= 1L << 30
-        ? (bytes / (double)(1L << 30)).ToString("0.#", CultureInfo.CurrentUICulture) + " GiB"
-        : (Math.Max(0, bytes) / 1048576d).ToString(bytes < 10L << 20 ? "0.#" : "0", CultureInfo.CurrentUICulture) + " MiB";
     private void BackClick(object sender, RoutedEventArgs e)
     {
         if (historical is not null && historyFromActivity) { Navigate("activity"); return; }
@@ -466,7 +467,7 @@ public partial class MainWindow : Window
         RestartButton.Visibility = historical is null && snapshot is not null && ProgramActionPolicy.CanRestart(snapshot) ? Visibility.Visible : Visibility.Collapsed;
         bool needsAttention = historical is null && snapshot is not null && ProgramActionPolicy.NeedsAttention(snapshot);
         FailurePanel.Visibility = needsAttention ? Visibility.Visible : Visibility.Collapsed;
-        FailureText.Text = snapshot?.Runtime.Error ?? Text.Get(snapshot?.Runtime.CleanupFailed == true ? "CleanupFailedHint" : "FailureHint");
+        FailureText.Text = (snapshot is not null ? Text.RuntimeError(snapshot.Runtime) : null) ?? Text.Get(snapshot?.Runtime.CleanupFailed == true ? "CleanupFailedHint" : "FailureHint");
         FailurePrimaryButton.Visibility = needsAttention && primary?.Signal is not null ? Visibility.Visible : Visibility.Collapsed;
         if (FailurePrimaryButton.Visibility == Visibility.Visible) FailurePrimaryButton.Content = Text.Get(primary!.Label);
         FailureClearButton.Visibility = needsAttention && snapshot?.Runtime.Phase == Phase.Fatal ? Visibility.Visible : Visibility.Collapsed;
@@ -620,6 +621,7 @@ public partial class MainWindow : Window
         config ??= new() { Kind = kind, Name = "", Launch = new() { WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile) }, Policy = new() { Autostart = false } };
         editor = new EditorView(supervisor, config);
         editor.CancelRequested += async (_, _) => { if (await RequestLeaveEditorAsync()) { Navigate("programs"); UpdateDetails(); } };
+        editor.Saved += (_, _) => PageTitle.Text = Text.Get("Edit");
         EditorHost.Content = editor; EditorHost.Visibility = Visibility.Visible;
         Workbench.Visibility = ActivityPage.Visibility = SettingsPage.Visibility = Visibility.Collapsed; PageActions.Visibility = Visibility.Collapsed;
         PageTitle.Text = Text.Get(config.Version == 0 ? "AddProgram" : "Edit"); Summary.Text = config.Kind == ProgramKind.Service ? Text.Get("ServiceHint") : Text.Get("OneshotHint");

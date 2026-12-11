@@ -23,13 +23,18 @@ public sealed class EditorView : UserControl, IDisposable
     private readonly Border feedbackBanner = new() { Margin = new(24, 0, 24, 10), Padding = new(12, 8, 12, 8), CornerRadius = new(6), BorderThickness = new(1), Visibility = Visibility.Collapsed };
     private readonly TextBlock feedback = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button saveButton, restartButton, stopButton;
+    private readonly TextBlock stopSummary;
+    private readonly TextBlock powerShellStopHint;
+    private ExecutionMode lastMode;
     private string baseline = "";
     private bool busy, initialized, disposed;
     public event EventHandler? CancelRequested;
+    public event EventHandler<ProgramConfig>? Saved;
+    private enum FeedbackTone { Success, Notice, Error }
 
     public EditorView(Supervisor supervisor, ProgramConfig config)
     {
-        this.supervisor = supervisor; saved = config; section = body;
+        this.supervisor = supervisor; saved = config; section = body; lastMode = config.Launch.Mode;
         SetResourceReference(ForegroundProperty, "PrimaryTextBrush"); SetResourceReference(BackgroundProperty, "SurfaceBrush");
         var root = new Grid(); root.RowDefinitions.Add(new() { Height = GridLength.Auto }); root.RowDefinitions.Add(new()); root.RowDefinitions.Add(new() { Height = GridLength.Auto }); Content = root;
         feedback.SetValue(System.Windows.Automation.AutomationProperties.LiveSettingProperty, System.Windows.Automation.AutomationLiveSetting.Polite);
@@ -68,11 +73,16 @@ public sealed class EditorView : UserControl, IDisposable
         if (config.Kind == ProgramKind.Service) { Add("StartSeconds", config.Policy.StartSeconds.ToString()); Add("Retries", config.Policy.StartRetries.ToString()); Add("BackoffBase", config.Policy.BackoffBaseSeconds.ToString()); Add("BackoffMax", config.Policy.BackoffMaxSeconds.ToString()); Add("StormLimit", config.Policy.StormLimit.ToString()); Add("StormWindow", config.Policy.StormWindowSeconds.ToString()); }
         else Add("Timeout", config.Policy.TimeoutSeconds.ToString());
         Add("ExpectedCodes", string.Join(',', config.Policy.ExpectedCodes)); Add("HistoryLimit", config.Policy.HistoryLimit.ToString());
-        section = NewSection("StopSettings", Text.Option(config.Launch.StopMode)); Choose("StopMode", config.Launch.StopMode); Add("StopWait", config.Launch.StopWaitSeconds.ToString());
+        section = NewSection("StopSettings", Text.Format("StopSummary", Text.Option(config.Launch.StopMode), config.Launch.StopWaitSeconds), out stopSummary);
+        Choose("StopMode", config.Launch.StopMode); Add("StopWait", config.Launch.StopWaitSeconds.ToString());
+        powerShellStopHint = new TextBlock { Text = Text.Get("PowerShellStopHint"), Style = (Style)FindResource("Caption"), Margin = new(0, -6, 0, 12) };
+        section.Children.Add(powerShellStopHint);
         section = NewSection("LogSettings", Text.Format("LogSummary", config.Launch.EncodingCodePage, config.Launch.LogSegmentBytes / 1048576d, config.Launch.LogSegments)); Add("Encoding", config.Launch.EncodingCodePage.ToString()); Add("LogBytes", (config.Launch.LogSegmentBytes / 1048576d).ToString()); Add("LogSegments", config.Launch.LogSegments.ToString());
         section = NewSection("Notes", config.Notes.Length == 0 ? Text.Get("Optional") : config.Notes); Add("Notes", config.Notes, true);
-        if (config.Launch.Environment.Any(e => e.NeedsInput)) SetFeedback(Text.Get("SecretsNeedInput"), isError: true);
+        if (config.Launch.Environment.Any(e => e.NeedsInput)) SetFeedback(Text.Get("SecretsNeedInput"), FeedbackTone.Error);
         options["Mode"].SelectionChanged += (_, _) => UpdateMode();
+        options["StopMode"].SelectionChanged += (_, _) => UpdateStopSummary();
+        fields["StopWait"].TextChanged += (_, _) => UpdateStopSummary();
         body.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => UpdateDirty()));
         body.AddHandler(PasswordBox.PasswordChangedEvent, new RoutedEventHandler((_, _) => UpdateDirty()));
         body.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => UpdateDirty()));
@@ -87,13 +97,13 @@ public sealed class EditorView : UserControl, IDisposable
         Loaded += (_, _) => { fields["Name"].Focus(); };
     }
 
-    private void SetFeedback(string message, bool isError)
+    private void SetFeedback(string message, FeedbackTone tone)
     {
         feedback.Text = message;
         if (string.IsNullOrWhiteSpace(message)) { feedbackBanner.Visibility = Visibility.Collapsed; return; }
-        feedbackBanner.SetResourceReference(Border.BackgroundProperty, isError ? "ErrorSurfaceBrush" : "NoticeBrush");
-        feedbackBanner.SetResourceReference(Border.BorderBrushProperty, isError ? "DangerBorderBrush" : "WarningBorderBrush");
-        feedback.SetResourceReference(TextBlock.ForegroundProperty, isError ? "DangerBrush" : "WarningBrush");
+        feedbackBanner.SetResourceReference(Border.BackgroundProperty, tone switch { FeedbackTone.Error => "ErrorSurfaceBrush", FeedbackTone.Notice => "NoticeBrush", _ => "SuccessSurfaceBrush" });
+        feedbackBanner.SetResourceReference(Border.BorderBrushProperty, tone switch { FeedbackTone.Error => "DangerBorderBrush", FeedbackTone.Notice => "WarningBorderBrush", _ => "SuccessBorderBrush" });
+        feedback.SetResourceReference(TextBlock.ForegroundProperty, tone switch { FeedbackTone.Error => "DangerBrush", FeedbackTone.Notice => "WarningBrush", _ => "SuccessBrush" });
         feedbackBanner.Visibility = Visibility.Visible;
     }
 
@@ -102,10 +112,12 @@ public sealed class EditorView : UserControl, IDisposable
         var button = new Button { Content = Text.Get(key), Style = (Style)FindResource("WorkbenchButton"), Margin = new(0, 4, 8, 4) };
         button.Click += async (_, _) => await MainWindow.RunGuardedAsync(action); return button;
     }
-    private Panel NewSection(string key, string summary)
+    private Panel NewSection(string key, string summary) => NewSection(key, summary, out _);
+    private Panel NewSection(string key, string summary, out TextBlock summaryBlock)
     {
         var content = new StackPanel { Margin = new(0, 12, 0, 8) };
-        var header = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(new TextBlock { Text = Text.Get(key) }); header.Children.Add(new TextBlock { Text = "   " + summary, Style = (Style)FindResource("Caption"), MaxWidth = 380, TextTrimming = TextTrimming.CharacterEllipsis });
+        summaryBlock = new TextBlock { Text = "   " + summary, Style = (Style)FindResource("Caption"), MaxWidth = 380, TextTrimming = TextTrimming.CharacterEllipsis };
+        var header = new StackPanel { Orientation = Orientation.Horizontal }; header.Children.Add(new TextBlock { Text = Text.Get(key) }); header.Children.Add(summaryBlock);
         body.Children.Add(new Expander { Header = header, Content = content, Margin = new(0, 8, 0, 0), HorizontalContentAlignment = HorizontalAlignment.Stretch }); return content;
     }
     private void Add(string key, string value, bool multiline = false)
@@ -120,7 +132,10 @@ public sealed class EditorView : UserControl, IDisposable
         combo.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get(key));
         section.Children.Add(new Label { Content = Text.Get(key), Target = combo, Padding = new(0, 0, 0, 6) }); section.Children.Add(combo); options[key] = combo;
     }
-    private sealed record Choice<T>(T Value, string Label);
+    private sealed record Choice<T>(T Value, string Label)
+    {
+        public override string ToString() => Label;
+    }
     private void AddSecret(string key, string value, bool remove, bool needsInput = false)
     {
         var row = new Grid { Margin = new(0, 0, 0, 10) };
@@ -151,11 +166,26 @@ public sealed class EditorView : UserControl, IDisposable
     private void UpdateMode()
     {
         var mode = (ExecutionMode)options["Mode"].SelectedValue;
+        if (mode != lastMode)
+        {
+            var previousDefault = LaunchSpec.DefaultStopWaitSeconds(lastMode);
+            var nextDefault = LaunchSpec.DefaultStopWaitSeconds(mode);
+            if (previousDefault != nextDefault && double.TryParse(fields["StopWait"].Text.Trim(), out var currentWait) && currentWait == previousDefault)
+                fields["StopWait"].Text = nextDefault.ToString();
+            lastMode = mode;
+        }
         void Show(string key, bool visible) => wrappers[key].Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
         Show("Executable", mode != ExecutionMode.Cmd); Show("BrowseExecutable", mode != ExecutionMode.Cmd);
         Show("ScriptPath", mode == ExecutionMode.PowerShellFile); Show("BrowseScript", mode == ExecutionMode.PowerShellFile);
         Show("ScriptText", mode is ExecutionMode.PowerShellText or ExecutionMode.Cmd);
         Show("Arguments", mode is ExecutionMode.PowerShellFile or ExecutionMode.Direct);
+        powerShellStopHint.Visibility = mode is ExecutionMode.PowerShellFile or ExecutionMode.PowerShellText ? Visibility.Visible : Visibility.Collapsed;
+        UpdateStopSummary();
+    }
+    private void UpdateStopSummary()
+    {
+        var stopMode = (StopMode)options["StopMode"].SelectedValue;
+        stopSummary.Text = "   " + Text.Format("StopSummary", Text.Option(stopMode), fields["StopWait"].Text.Trim());
     }
     /// <summary>Hashes the draft state without retaining plaintext JSON copies of secrets on the managed heap.</summary>
     private string DraftFingerprint()
@@ -197,7 +227,7 @@ public sealed class EditorView : UserControl, IDisposable
             return (int)number;
         }
         var environment = EnvironmentDraft.Parse(Get("Environment"));
-        if (environment.Errors.Length > 0) { FocusField("Environment"); throw new ArgumentException(string.Join("\n", environment.Errors.Select(e => Text.Format("EnvironmentError", e.Line ?? 0, e.Message)))); }
+        if (environment.Errors.Length > 0) { FocusField("Environment"); throw new ArgumentException(string.Join("\n", environment.Errors.Select(e => Text.Format("EnvironmentError", e.Line ?? 0, Text.FieldError(e))))); }
         var all = environment.Entries.Concat(secretRows.Where(r => r.Key.Text.Length > 0).Select(r => new EnvironmentEntry(r.Key.Text, r.Value.Password, true, r.Remove.IsChecked == true, unresolvedSecrets.Contains(r.Value) && r.Remove.IsChecked != true))).ToArray();
         var mode = (ExecutionMode)options["Mode"].SelectedValue;
         var codes = new List<uint>();
@@ -241,17 +271,19 @@ public sealed class EditorView : UserControl, IDisposable
             var config = Build();
             if (config.Launch.StopMode == StopMode.TerminateJob && (saved.Version == 0 || saved.Launch.StopMode != StopMode.TerminateJob) && !MainWindow.Confirm("TerminateJobConfirm", "OK", DialogTone.Warning)) return false;
             var errors = ConfigurationValidator.Validate(config, false);
-            if (errors.Count > 0) { FocusField(errors[0].Field); throw new ArgumentException(string.Join("\n", errors.Select(e => Text.Get(e.Field) + ": " + e.Message))); }
+            if (errors.Count > 0) { FocusField(errors[0].Field); throw new ConfigurationValidationException(errors); }
             await supervisor.SaveAsync(config, saved.Version);
             var snapshot = supervisor.Snapshot.Single(s => s.Config.Id == config.Id);
             saved = snapshot.Config; baseline = DraftFingerprint();
+            Saved?.Invoke(this, saved);
             bool pending = ProgramActionPolicy.HasPendingConfiguration(snapshot);
-            var message = Text.Get(pending ? "SavedConfiguration" : "SavedMetadata") + (saved.Launch.Environment.Any(e => e.NeedsInput) ? "\n" + Text.Get("SecretsNeedInput") : "");
-            SetFeedback(message, isError: saved.Launch.Environment.Any(e => e.NeedsInput));
+            bool needsInput = saved.Launch.Environment.Any(e => e.NeedsInput);
+            var message = Text.Get(pending ? "SavedConfiguration" : "SavedMetadata") + (needsInput ? "\n" + Text.Get("SecretsNeedInput") : "");
+            SetFeedback(message, needsInput ? FeedbackTone.Error : pending ? FeedbackTone.Notice : FeedbackTone.Success);
             if (after is Signal signal) await supervisor.SendAsync(saved.Id, signal);
             return true;
         }
-        catch (Exception ex) { SetFeedback(Text.Get("Error") + "\n" + ex.Message, isError: true); return false; }
+        catch (Exception ex) { SetFeedback(Text.Get("Error") + "\n" + Text.Describe(ex), FeedbackTone.Error); return false; }
         finally { busy = false; body.IsEnabled = true; UpdateDirty(); }
     }
     public bool IsBusy => busy;

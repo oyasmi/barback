@@ -50,7 +50,7 @@ Barback 用纯正的 Windows 原生机制解决这些问题：
 
 ## 🚀 快速体验与打包
 
-请在**普通用户权限**的 PowerShell / PowerShell 7 中执行以下命令（需安装 `windows/global.json` 中指定版本的 `.NET 10 SDK`）。
+请在**普通用户权限**的 PowerShell / PowerShell 7 中执行以下命令（需安装 `windows/global.json` 中要求的 `.NET 10 SDK`，当前最低 `10.0.203`）。
 
 ### 方式一：构建免安装 Portable 版（推荐）
 
@@ -110,7 +110,7 @@ Barback 工作台
 | 模式 | 适用场景与规则 |
 | --- | --- |
 | **可执行文件（普通模式）** | 填写绝对 `.exe` 路径与逐行参数（每行一个参数，空行代表空字符串参数，全部留空代表无参数）。 |
-| **PowerShell 模式** | 直接运行 PowerShell 脚本或命令文本（不加载个人 Profile，遵守系统当前 ExecutionPolicy）。 |
+| **PowerShell 模式** | 直接运行 PowerShell 脚本或命令文本（不加载个人 Profile，遵守系统当前 ExecutionPolicy）。注意：Windows PowerShell 5.1 不响应 `Ctrl+Break` 优雅停止信号，因此 PowerShell 模式默认停止宽限期为 2 秒（到期后终止整树），也可改选“立即强制终止进程树”。 |
 | **CMD 模式** | 运行传统 `.bat` / `.cmd` 批处理命令。 |
 
 ### 3. 环境变量与敏感凭据加密

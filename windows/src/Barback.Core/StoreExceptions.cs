@@ -12,3 +12,18 @@ public sealed class DuplicateProgramNameException : Exception
         : base("A program with this name already exists: " + string.Join(", ", names), inner) => Names = names.ToArray();
     public DuplicateProgramNameException(string name, Exception? inner = null) : this([name], inner) { }
 }
+
+/// <summary>Configuration validation failed; carries structured field errors for UI localization.</summary>
+public sealed class ConfigurationValidationException(IReadOnlyList<FieldError> errors)
+    : ArgumentException(string.Join("\n", errors.Select(e => $"{e.Field}: {e.Message}")))
+{
+    public IReadOnlyList<FieldError> Errors { get; } = errors;
+}
+
+/// <summary>Operation rejected by core rules; carries a stable resource key and arguments for UI localization.</summary>
+public sealed class LocalizedCoreException(string code, string fallbackMessage, params string[] arguments)
+    : InvalidOperationException(fallbackMessage)
+{
+    public string Code { get; } = code;
+    public string[] Arguments { get; } = arguments;
+}

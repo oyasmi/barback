@@ -2,7 +2,7 @@ namespace Barback.Core;
 
 public enum Signal { Start, Stop, Restart, Force, Prepared, Tick, Cleaned, SpawnFailed, CleanupFailed, CleanupStarted, ClearFailure }
 public enum Effect { Launch, Break, Terminate, Schedule, Finish }
-public sealed record MachineEvent(Signal Signal, Guid? RunId = null, long Generation = 0, uint? ExitCode = null, string? Error = null, int? Pid = null, EndReason? Reason = null, long? CreationTime = null, double? ObservedActive = null);
+public sealed record MachineEvent(Signal Signal, Guid? RunId = null, long Generation = 0, uint? ExitCode = null, string? Error = null, int? Pid = null, EndReason? Reason = null, long? CreationTime = null, double? ObservedActive = null, string? ErrorCode = null, string[]? ErrorArguments = null);
 public sealed record Transition(RuntimeState State, Effect[] Effects);
 public static class Reducer
 {
@@ -21,6 +21,8 @@ public static class Reducer
             CreationTime = null,
             ExitCode = null,
             Error = null,
+            ErrorCode = null,
+            ErrorArguments = null,
             StopReason = null,
             CleanupFailed = false,
             Cleaning = false,
@@ -38,7 +40,7 @@ public static class Reducer
                 if (s.Active || s.Phase == Phase.Backoff || !c.Enabled) return Return(s);
                 return Return(NewRun(s with { StartupFailures = 0, BackoffExponent = 0, Restarts = [], RestartUtc = [] }), Effect.Launch);
             case Signal.ClearFailure:
-                return s.Phase == Phase.Fatal ? Return(s with { Phase = Phase.Stopped, Error = null, Restarts = [], RestartUtc = [] }) : Return(s);
+                return s.Phase == Phase.Fatal ? Return(s with { Phase = Phase.Stopped, Error = null, ErrorCode = null, ErrorArguments = null, Restarts = [], RestartUtc = [] }) : Return(s);
             case Signal.CleanupStarted:
                 return Return(s with { Cleaning = true, ExitObservedActive = e.ObservedActive });
             case Signal.Restart:
@@ -85,10 +87,10 @@ public static class Reducer
                     return Return(s with { BackoffExponent = 0 });
                 return Return(s);
             case Signal.CleanupFailed:
-                return Return(s with { Phase = Phase.Stopping, CleanupFailed = true, Error = e.Error, Deadline = double.PositiveInfinity });
+                return Return(s with { Phase = Phase.Stopping, CleanupFailed = true, Error = e.Error, ErrorCode = e.ErrorCode, ErrorArguments = e.ErrorArguments, Deadline = double.PositiveInfinity });
             case Signal.SpawnFailed:
             case Signal.Cleaned:
-                var ended = s with { RunId = null, Pid = null, ExitCode = e.ExitCode, Error = e.Error, CleanupFailed = false, Cleaning = false, Deadline = double.PositiveInfinity };
+                var ended = s with { RunId = null, Pid = null, ExitCode = e.ExitCode, Error = e.Error, ErrorCode = e.ErrorCode, ErrorArguments = e.ErrorArguments, CleanupFailed = false, Cleaning = false, Deadline = double.PositiveInfinity };
                 if (s.StopReason is not null)
                 {
                     var phase = c.Kind == ProgramKind.Service ? Phase.Stopped : s.StopReason == EndReason.Timeout ? Phase.Timeout : Phase.Cancelled;
@@ -103,9 +105,9 @@ public static class Reducer
                 var early = s.Phase == Phase.Starting && (s.Pid is null || (s.ExitObservedActive ?? now.Active) - s.StartedActive < p.StartSeconds);
                 var retry = early || p.Restart == RestartPolicy.Always || (p.Restart == RestartPolicy.Unexpected && (e.ExitCode is null || !p.ExpectedCodes.Contains(e.ExitCode.Value)));
                 if (!retry) return Return(ended with { Phase = Phase.Exited }, Effect.Finish);
-                if (early && s.StartupFailures >= p.StartRetries) return Return(ended with { Phase = Phase.Fatal, Error = e.Error ?? "Startup retries exhausted." }, Effect.Finish);
+                if (early && s.StartupFailures >= p.StartRetries) return Return(ended with { Phase = Phase.Fatal, Error = e.Error ?? "Startup retries exhausted.", ErrorCode = e.Error is null ? CoreErrorCodes.StartupRetriesExhausted : e.ErrorCode, ErrorArguments = e.Error is null ? null : e.ErrorArguments }, Effect.Finish);
                 var restarts = s.Restarts.Where(t => now.Active - t < p.StormWindowSeconds).ToArray();
-                if (restarts.Length >= p.StormLimit) return Return(ended with { Phase = Phase.Fatal, Error = "Automatic restart storm limit reached." }, Effect.Finish);
+                if (restarts.Length >= p.StormLimit) return Return(ended with { Phase = Phase.Fatal, Error = "Automatic restart storm limit reached.", ErrorCode = CoreErrorCodes.RestartStormLimit, ErrorArguments = null }, Effect.Finish);
                 var exponent = s.Pid is not null && (s.ExitObservedActive ?? now.Active) - s.StartedActive >= 60 ? 0 : s.BackoffExponent;
                 var delay = Math.Min(p.BackoffMaxSeconds, p.BackoffBaseSeconds * Math.Pow(2, Math.Min(30, exponent)));
                 return Return(ended with

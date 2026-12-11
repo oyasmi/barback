@@ -19,7 +19,7 @@ public sealed class ShellIntegration : IDisposable
 
     private static string Body(EventRecord e) => e.Type switch
     {
-        "Fatal" => Text.Format("NotifyFatal", Summary(e.Detail)),
+        "Fatal" => Text.Format("NotifyFatal", Summary(Text.LocalizeLegacyCoreError(e.Detail) ?? e.Detail)),
         "RunFailed" => e.ExitCode is uint code ? Text.Format("NotifyRunFailed", code, $"0x{code:X8}") : Text.Get("NotifyRunFailedUnknown"),
         "RunTimeout" => Text.Get("NotifyRunTimeout"),
         "CleanupFailed" => Text.Get("NotifyCleanupFailed"),
