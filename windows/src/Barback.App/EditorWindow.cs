@@ -12,6 +12,7 @@ public sealed class EditorWindow : Window
     {
         Title = Text.Get("Edit") + " — " + config.Name; Width = 920; Height = 740; MinWidth = 640; MinHeight = 480;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        WorkbenchTheme.TrackWindow(this);
         editor = new(supervisor, config); Content = editor; editor.CancelRequested += (_, _) => Close();
         Closing += OnClosing; Closed += (_, _) => editor.Dispose();
     }

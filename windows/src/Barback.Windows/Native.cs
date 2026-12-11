@@ -58,6 +58,7 @@ public static class Native
     [DllImport("advapi32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool OpenProcessToken(nint process, uint access, out KernelHandle token);
     [DllImport("userenv.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] private static extern bool CreateEnvironmentBlock(out nint block, KernelHandle token, [MarshalAs(UnmanagedType.Bool)] bool inherit);
     [DllImport("userenv.dll")][return: MarshalAs(UnmanagedType.Bool)] private static extern bool DestroyEnvironmentBlock(nint block);
+    [DllImport("dwmapi.dll")] private static extern int DwmSetWindowAttribute(nint hwnd, int attribute, ref int value, int size);
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ProcessPowerThrottlingState { public uint Version, ControlMask, StateMask; }
@@ -80,6 +81,26 @@ public static class Native
         acl.GetBinaryForm(bytes, 0);
         return bytes;
     });
+
+    /// <summary>
+    /// Synchronizes the native Win32 non-client title bar with the application's dark/light mode.
+    /// Uses DWMWA_USE_IMMERSIVE_DARK_MODE (20, Windows 10 2004+ / Windows 11) with a fallback to 19.
+    /// Best-effort: silently ignored on non-Windows platforms or when DWM is unavailable.
+    /// </summary>
+    public static void SetWindowDarkTitleBar(nint hwnd, bool dark)
+    {
+        if (!OperatingSystem.IsWindows() || hwnd == 0) return;
+        int flag = dark ? 1 : 0;
+        const int DwmwaUseImmersiveDarkMode = 20;
+        const int DwmwaUseImmersiveDarkModeBefore20H1 = 19;
+        try
+        {
+            if (DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkMode, ref flag, sizeof(int)) != 0)
+                _ = DwmSetWindowAttribute(hwnd, DwmwaUseImmersiveDarkModeBefore20H1, ref flag, sizeof(int));
+        }
+        catch (DllNotFoundException) { }
+        catch (EntryPointNotFoundException) { }
+    }
 
     /// <summary>Toggles Windows EcoQoS (Efficiency Mode) for the current process. Best-effort: never fails on older builds.</summary>
     public static void SetEfficiencyMode(bool enable)

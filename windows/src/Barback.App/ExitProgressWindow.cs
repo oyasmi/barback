@@ -21,6 +21,7 @@ public sealed class ExitProgressWindow : Window
         Title = Text.Get("Exit"); Width = 540; Height = 360; MinWidth = 420; MinHeight = 280; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 14;
         SetResourceReference(BackgroundProperty, "SurfaceBrush"); SetResourceReference(ForegroundProperty, "PrimaryTextBrush");
+        WorkbenchTheme.TrackWindow(this);
         programs.SetResourceReference(Control.BackgroundProperty, "DetailBrush"); programs.SetResourceReference(Control.BorderBrushProperty, "LineBrush");
         programs.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Programs"));
         var root = new DockPanel(); Content = root; DockPanel.SetDock(summary, Dock.Top); root.Children.Add(summary);

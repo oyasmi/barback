@@ -98,8 +98,8 @@ public sealed class LogView : UserControl, IDisposable
         status.SetValue(System.Windows.Automation.AutomationProperties.LiveSettingProperty, System.Windows.Automation.AutomationLiveSetting.Polite);
         search.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("SearchLoaded")); search.ToolTip = Text.Get("SearchLoaded");
         stream.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("OutputStream"));
-        output.SetResourceReference(BackgroundProperty, "SurfaceBrush"); output.SetResourceReference(ForegroundProperty, "PrimaryTextBrush");
-        output.SetResourceReference(BorderBrushProperty, "LineBrush"); output.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Output"));
+        output.SetResourceReference(BackgroundProperty, "LogSurfaceBrush"); output.SetResourceReference(ForegroundProperty, "PrimaryTextBrush");
+        output.SetResourceReference(BorderBrushProperty, "SubtleBorderBrush"); output.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Output"));
         ConfigureList();
         var root = new DockPanel(); Content = root;
         var controls = new StackPanel { Margin = new(0, 0, 0, 10) }; DockPanel.SetDock(controls, Dock.Top); root.Children.Add(controls);
@@ -380,6 +380,7 @@ public sealed class LogView : UserControl, IDisposable
                 FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"), FontSize = 14
             };
             resultsWindow.SetResourceReference(Window.BackgroundProperty, "SurfaceBrush"); resultsWindow.SetResourceReference(Window.ForegroundProperty, "PrimaryTextBrush");
+            WorkbenchTheme.TrackWindow(resultsWindow);
             resultsWindow.Closed += (_, _) => { windowCancellation.Cancel(); windowCancellation.Dispose(); };
             results.MouseDoubleClick += async (_, _) => { if (results.SelectedItem is SearchMatch match) await OpenMatchAsync(match, resultsWindow, windowCancellation.Token); };
             results.KeyDown += async (_, e) => { if (e.Key == Key.Enter && results.SelectedItem is SearchMatch match) { e.Handled = true; await OpenMatchAsync(match, resultsWindow, windowCancellation.Token); } };
@@ -429,9 +430,10 @@ public sealed class LogView : UserControl, IDisposable
             int at = (int)(match.Offset - first);
             if (at + match.Needle.Length > context.Length || !context.AsSpan(at, match.Needle.Length).Equals(match.Needle.AsSpan(), StringComparison.OrdinalIgnoreCase)) throw new IOException(Text.Get("SearchChanged"));
             var view = new TextBox { Text = context, IsReadOnly = true, AcceptsReturn = true, Margin = new(12), FontFamily = MonoFont, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            view.SetResourceReference(Control.BackgroundProperty, "SurfaceBrush"); view.SetResourceReference(Control.ForegroundProperty, "PrimaryTextBrush");
+            view.SetResourceReference(Control.BackgroundProperty, "LogSurfaceBrush"); view.SetResourceReference(Control.ForegroundProperty, "PrimaryTextBrush");
             var window = new Window { Title = Path.GetFileName(match.File), Owner = owner, Width = 800, Height = 500, MinWidth = 480, MinHeight = 320, Content = view, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"), FontSize = 14 };
             window.SetResourceReference(Window.BackgroundProperty, "SurfaceBrush"); window.SetResourceReference(Window.ForegroundProperty, "PrimaryTextBrush");
+            WorkbenchTheme.TrackWindow(window);
             window.Loaded += (_, _) => { view.Select(at, match.Needle.Length); view.ScrollToLine(view.GetLineIndexFromCharacterIndex(at)); view.Focus(); };
             window.Show();
         }

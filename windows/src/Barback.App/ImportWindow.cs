@@ -33,6 +33,7 @@ public sealed class ImportWindow : Window
         Title = Text.Get("Import"); Width = 900; Height = 700; MinWidth = 640; MinHeight = 460; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 14;
         SetResourceReference(BackgroundProperty, "SurfaceBrush"); SetResourceReference(ForegroundProperty, "PrimaryTextBrush");
+        WorkbenchTheme.TrackWindow(this);
         input.Style = (Style)FindResource("WorkbenchInput"); preview.Style = (Style)FindResource("WorkbenchTable"); preview.IsReadOnly = false;
         input.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Import"));
         preview.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Preview"));

@@ -670,6 +670,15 @@ CPU {1} · 内存 {2} MiB</value>
   <data name="ThemeDark" xml:space="preserve">
     <value>深色</value>
   </data>
+  <data name="ThemeEffectiveDark" xml:space="preserve">
+    <value>当前跟随系统使用深色外观。</value>
+  </data>
+  <data name="ThemeEffectiveLight" xml:space="preserve">
+    <value>当前跟随系统使用浅色外观。</value>
+  </data>
+  <data name="ThemeHighContrastNote" xml:space="preserve">
+    <value>已启用 Windows 高对比度主题，当前优先使用系统配色。</value>
+  </data>
   <data name="NotificationHint" xml:space="preserve">
     <value>只通知需要处理的失败与问题，正常成功保持安静。</value>
   </data>

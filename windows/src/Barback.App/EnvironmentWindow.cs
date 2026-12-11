@@ -22,6 +22,7 @@ public sealed class EnvironmentWindow : Window
         this.store = store; this.host = host; Title = Text.Get("Environment"); Width = 720; Height = 620; MinWidth = 520; MinHeight = 420; WindowStartupLocation = WindowStartupLocation.CenterOwner;
         FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 14;
         SetResourceReference(BackgroundProperty, "SurfaceBrush"); SetResourceReference(ForegroundProperty, "PrimaryTextBrush");
+        WorkbenchTheme.TrackWindow(this);
         draft.Style = (Style)FindResource("WorkbenchInput");
         var root = new DockPanel(); Content = root;
         var controls = new WrapPanel { Margin = new(16, 8, 16, 16), HorizontalAlignment = HorizontalAlignment.Right }; DockPanel.SetDock(controls, Dock.Bottom); root.Children.Add(controls);

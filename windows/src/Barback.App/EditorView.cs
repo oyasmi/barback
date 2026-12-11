@@ -92,6 +92,7 @@ public sealed class EditorView : UserControl, IDisposable
         feedback.Text = message;
         if (string.IsNullOrWhiteSpace(message)) { feedbackBanner.Visibility = Visibility.Collapsed; return; }
         feedbackBanner.SetResourceReference(Border.BackgroundProperty, isError ? "ErrorSurfaceBrush" : "NoticeBrush");
+        feedbackBanner.SetResourceReference(Border.BorderBrushProperty, isError ? "DangerBorderBrush" : "WarningBorderBrush");
         feedback.SetResourceReference(TextBlock.ForegroundProperty, isError ? "DangerBrush" : "WarningBrush");
         feedbackBanner.Visibility = Visibility.Visible;
     }

@@ -49,7 +49,9 @@ public sealed class ProgramRow(ProgramSnapshot snapshot, Func<Guid, Task> primar
         : Snapshot.Config.Kind == ProgramKind.Oneshot && Snapshot.Runtime.Phase == Phase.Running ? Text.Get("Executing") : Text.Status(Snapshot.Runtime.Phase);
     public string Detail { get; private set; } = "";
     public bool Attention => ProgramActionPolicy.NeedsAttention(Snapshot);
-    public string StatusBrush => Attention ? "DangerBrush" : Snapshot.Runtime.Phase is Phase.Starting or Phase.Stopping or Phase.Backoff || Snapshot.Runtime.Cleaning ? "WarningBrush"
+    public string StatusBrush => Attention ? "DangerBrush"
+        : Snapshot.Runtime.Phase is Phase.Starting or Phase.Stopping or Phase.Backoff || Snapshot.Runtime.Cleaning ? "WarningBrush"
+        : Snapshot.Config.Kind == ProgramKind.Oneshot && Snapshot.Runtime.Phase == Phase.Running ? "ExecutingBrush"
         : Snapshot.Runtime.Phase is Phase.Running or Phase.Succeeded ? "SuccessBrush" : "SecondaryTextBrush";
     public Brush Color => (Brush)Application.Current.FindResource(StatusBrush);
     public string StatusIcon => Attention ? "\uE7BA" : Snapshot.Runtime.Phase is Phase.Starting or Phase.Stopping or Phase.Backoff || Snapshot.Runtime.Cleaning ? "\uE823"

@@ -109,7 +109,12 @@ internal static class Program
         window.SelectProgram(configs[5].Id); await PaintAsync(window);
         Check(!LogText(window).Contains("LISTENING"), "Selecting program with no run clears previous output");
         window.SelectProgram(configs[0].Id); await PaintAsync(window); WorkbenchTheme.Set("Dark"); await PaintAsync(window); Capture(window, "workbench-dark");
-        Check(((SolidColorBrush)application.FindResource("SurfaceBrush")).Color.R < 80, "Dark palette is applied to live native resources");
+        var darkShell = ((SolidColorBrush)application.FindResource("ShellBrush")).Color;
+        var darkSurface = ((SolidColorBrush)application.FindResource("SurfaceBrush")).Color;
+        var darkDetail = ((SolidColorBrush)application.FindResource("DetailBrush")).Color;
+        var darkHover = ((SolidColorBrush)application.FindResource("HoverBrush")).Color;
+        Check(darkSurface.R < 80 && darkShell.R < darkSurface.R && darkSurface.R < darkDetail.R && darkDetail.R <= darkHover.R, "Dark palette applies elevation-is-lighter tokens to live native resources");
+        Check(application.TryFindResource("LogSurfaceBrush") is SolidColorBrush && application.TryFindResource("ExecutingBrush") is SolidColorBrush, "Extended semantic theme brushes exist");
         WorkbenchTheme.Set("Light"); window.Width = 800; window.Height = 560; await PaintAsync(window);
         Check(!Named<Grid>(window, "CollectionPane").IsVisible && Named<Border>(window, "DetailPane").IsVisible, "Narrow layout drills into details"); Capture(window, "narrow-detail");
         Named<Button>(window, "BackToList").RaiseEvent(new RoutedEventArgs(Button.ClickEvent)); await PaintAsync(window);

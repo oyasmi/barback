@@ -30,6 +30,9 @@ public partial class MainWindow : Window
     private readonly TextBlock noOutputPlaceholder;
     private TextBlock? startupStatusText;
     private TextBlock? notificationErrorText;
+    private TextBlock? themeNoteText;
+    private readonly Dictionary<string, RadioButton> themeCards = [];
+    private bool loadingTheme;
     /// <summary>Runs behind the Activity table, and the newest runs of the program shown in the detail pane.</summary>
     private RunRecord[] activityRuns = [], programRuns = [];
     private EventRecord[] loadedEvents = [];
@@ -68,6 +71,7 @@ public partial class MainWindow : Window
         programView.SortDescriptions.Add(new(nameof(ProgramRow.Name), ListSortDirection.Ascending));
         programView.GroupDescriptions.Add(new PropertyGroupDescription(nameof(ProgramRow.Group)));
         InitializeComponent();
+        WorkbenchTheme.TrackWindow(this);
         noOutputPlaceholder = new TextBlock { Text = Text.Get("NoOutput"), Style = (Style)FindResource("Caption"), Margin = new(0, 16, 0, 0) };
         WindowStartupLocation = WindowStartupLocation.CenterScreen;
         MinWidth = Math.Min(800, SystemParameters.WorkArea.Width); MinHeight = Math.Min(560, SystemParameters.WorkArea.Height);
@@ -198,7 +202,7 @@ public partial class MainWindow : Window
                 await GuardAsync(RefreshRecordsAsync);
         }, DispatcherPriority.Background);
     }
-    private void OnThemeChanged() { foreach (var row in rows) row.RefreshTheme(); RefreshNavigation(); }
+    private void OnThemeChanged() { foreach (var row in rows) row.RefreshTheme(); RefreshNavigation(); RefreshThemeNote(); }
     private bool Matches(object item)
     {
         if (item is not ProgramRow row) return false;
@@ -327,6 +331,7 @@ public partial class MainWindow : Window
             var target = (string)button.Tag;
             bool current = target == "programs" ? page == "programs" && scope == "all" : target == "activity" || target == "settings" ? page == target : page == "programs" && scope == target;
             button.Background = current ? Brush("SelectedBrush") : Brushes.Transparent;
+            button.Foreground = current ? Brush("SelectedForegroundBrush") : Brush("PrimaryTextBrush");
             button.FontWeight = current ? FontWeights.SemiBold : FontWeights.Normal;
         }
     }
@@ -805,11 +810,41 @@ public partial class MainWindow : Window
         Heading("GeneralSettings"); Hint("CloseContinues");
         var close = new CheckBox { Content = Text.Get("CloseExit"), IsChecked = (Application.Current as App)?.CloseExits == true, Margin = new(0, 0, 0, 14) };
         close.Click += async (_, _) => await GuardAsync(async () => { await store.SetSettingAsync("close_exits", close.IsChecked == true ? "true" : "false"); if (Application.Current is App app) app.CloseExits = close.IsChecked == true; }); panel.Children.Add(close);
-        var theme = new ComboBox { ItemsSource = new[] { new FilterChoice("System", Text.Get("ThemeSystem")), new FilterChoice("Light", Text.Get("ThemeLight")), new FilterChoice("Dark", Text.Get("ThemeDark")) }, DisplayMemberPath = "Label", SelectedValuePath = "Key", SelectedValue = "System", MaxWidth = 260, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 0, 0, 12) };
-        panel.Children.Add(new Label { Content = Text.Get("Theme"), Target = theme }); panel.Children.Add(theme);
-        bool themeLoaded = false, loadingTheme = false;
-        theme.Loaded += async (_, _) => { if (themeLoaded) return; themeLoaded = true; loadingTheme = true; try { theme.SelectedValue = await store.GetSettingAsync("theme") ?? "System"; } finally { loadingTheme = false; } };
-        theme.SelectionChanged += async (_, _) => { if (!ready || loadingTheme) return; var value = (string)theme.SelectedValue; WorkbenchTheme.Set(value); await GuardAsync(() => store.SetSettingAsync("theme", value)); };
+        panel.Children.Add(new TextBlock { Text = Text.Get("Theme"), FontSize = 13, FontWeight = FontWeights.Medium, Margin = new(0, 0, 0, 8) });
+        var themeRow = new WrapPanel { Margin = new(0, 0, 0, 4) };
+        themeCards.Clear();
+        foreach (var (key, labelKey) in new[] { ("System", "ThemeSystem"), ("Light", "ThemeLight"), ("Dark", "ThemeDark") })
+        {
+            var card = BuildThemeCard(key, Text.Get(labelKey));
+            card.Checked += async (_, _) =>
+            {
+                if (!ready || loadingTheme) return;
+                WorkbenchTheme.Set(key);
+                RefreshThemeNote();
+                await GuardAsync(() => store.SetSettingAsync("theme", key));
+            };
+            themeCards[key] = card;
+            themeRow.Children.Add(card);
+        }
+        panel.Children.Add(themeRow);
+        themeNoteText = new TextBlock { Style = (Style)FindResource("Caption"), Margin = new(0, 0, 0, 14) };
+        panel.Children.Add(themeNoteText);
+        bool themeLoaded = false;
+        themeRow.Loaded += async (_, _) =>
+        {
+            if (themeLoaded) return;
+            themeLoaded = true;
+            loadingTheme = true;
+            try
+            {
+                var saved = await store.GetSettingAsync("theme") ?? "System";
+                var normalized = themeCards.ContainsKey(saved) ? saved : "System";
+                themeCards[normalized].IsChecked = true;
+                RefreshThemeNote();
+            }
+            finally { loadingTheme = false; }
+        };
+        RefreshThemeNote();
         var language = new ComboBox { ItemsSource = new[] { new FilterChoice("zh-Hans", "简体中文"), new FilterChoice("en-US", "English") }, DisplayMemberPath = "Label", SelectedValuePath = "Key", SelectedValue = CultureInfo.CurrentUICulture.Name.StartsWith("zh", StringComparison.Ordinal) ? "zh-Hans" : "en-US", MaxWidth = 260, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 0, 0, 12) };
         panel.Children.Add(new Label { Content = Text.Get("Language"), Target = language }); panel.Children.Add(language);
         language.SelectionChanged += async (_, _) => await GuardAsync(() => store.SetSettingAsync("language", (string)language.SelectedValue));
@@ -850,6 +885,99 @@ public partial class MainWindow : Window
         panel.Children.Add(Button("Exit", () => Application.Current is App app ? app.ExitAsync() : Task.CompletedTask));
         return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
     }
+    private RadioButton BuildThemeCard(string key, string label)
+    {
+        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
+        var preview = new Border
+        {
+            Width = 84, Height = 50, CornerRadius = new(5), ClipToBounds = true, BorderThickness = new(1),
+            Margin = new(0, 0, 0, 6), Child = BuildThemePreview(key)
+        };
+        preview.SetResourceReference(Border.BorderBrushProperty, "SubtleBorderBrush");
+        stack.Children.Add(preview);
+        stack.Children.Add(new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
+        var radio = new RadioButton
+        {
+            GroupName = "BarbackTheme", Tag = key, Content = stack, Style = (Style)FindResource("ThemeOptionCard"),
+            IsChecked = key == WorkbenchTheme.Preference
+        };
+        radio.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Theme") + ": " + label);
+        return radio;
+    }
+
+    private static UIElement BuildThemePreview(string key)
+    {
+        static UIElement Pane(bool dark)
+        {
+            static SolidColorBrush Solid(string hex) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); b.Freeze(); return b; }
+            var shell = Solid(dark ? "#18191D" : "#ECEEF2");
+            var surface = Solid(dark ? "#1F2127" : "#FFFFFF");
+            var line = Solid(dark ? "#353945" : "#E2E6EE");
+            var primary = Solid(dark ? "#CFD5E2" : "#3A404D");
+            var muted = Solid(dark ? "#5B6273" : "#B5BDCB");
+            var ok = Solid(dark ? "#4ADE97" : "#157347");
+            var exec = Solid(dark ? "#60B5FF" : "#0B66C3");
+
+            var grid = new Grid { Background = surface };
+            grid.ColumnDefinitions.Add(new() { Width = new(22) });
+            grid.ColumnDefinitions.Add(new() { Width = new(1) });
+            grid.ColumnDefinitions.Add(new());
+            var rail = new StackPanel { Background = shell, Margin = new(0) };
+            rail.Children.Add(new Border { Background = muted, Height = 3, Width = 12, CornerRadius = new(1.5), Margin = new(5, 8, 5, 4), HorizontalAlignment = HorizontalAlignment.Left });
+            rail.Children.Add(new Border { Background = muted, Opacity = 0.6, Height = 3, Width = 10, CornerRadius = new(1.5), Margin = new(5, 0, 5, 0), HorizontalAlignment = HorizontalAlignment.Left });
+            grid.Children.Add(rail);
+            var divider = new Border { Background = line }; Grid.SetColumn(divider, 1); grid.Children.Add(divider);
+            var body = new StackPanel { Margin = new(6, 8, 6, 6) }; Grid.SetColumn(body, 2);
+            static UIElement Row(SolidColorBrush dot, SolidColorBrush bar, double width)
+            {
+                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 0, 0, 6) };
+                row.Children.Add(new System.Windows.Shapes.Ellipse { Width = 5, Height = 5, Fill = dot, Margin = new(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
+                row.Children.Add(new Border { Background = bar, Height = 3.5, Width = width, CornerRadius = new(1.5), VerticalAlignment = VerticalAlignment.Center });
+                return row;
+            }
+            body.Children.Add(Row(ok, primary, 28));
+            body.Children.Add(Row(exec, muted, 20));
+            body.Children.Add(Row(muted, muted, 24));
+            grid.Children.Add(body);
+            return grid;
+        }
+        if (key == "Light") return Pane(false);
+        if (key == "Dark") return Pane(true);
+        var split = new Grid();
+        split.ColumnDefinitions.Add(new()); split.ColumnDefinitions.Add(new() { Width = new(1) }); split.ColumnDefinitions.Add(new());
+        var left = new Border { ClipToBounds = true, Child = Pane(false) }; split.Children.Add(left);
+        var midBrush = new SolidColorBrush(Color.FromArgb(70, 0, 0, 0)); midBrush.Freeze();
+        var mid = new Border { Background = midBrush }; Grid.SetColumn(mid, 1); split.Children.Add(mid);
+        var right = new Border { ClipToBounds = true, Child = Pane(true) }; Grid.SetColumn(right, 2); split.Children.Add(right);
+        return split;
+    }
+
+    private void RefreshThemeNote()
+    {
+        if (themeNoteText is null) return;
+        if (WorkbenchTheme.IsHighContrast)
+        {
+            themeNoteText.Text = Text.Get("ThemeHighContrastNote");
+            themeNoteText.Visibility = Visibility.Visible;
+        }
+        else if (WorkbenchTheme.Preference == "System")
+        {
+            themeNoteText.Text = Text.Get(WorkbenchTheme.SystemUsesDarkApps ? "ThemeEffectiveDark" : "ThemeEffectiveLight");
+            themeNoteText.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            themeNoteText.Text = "";
+            themeNoteText.Visibility = Visibility.Collapsed;
+        }
+        if (!loadingTheme && themeCards.TryGetValue(WorkbenchTheme.Preference, out var card) && card.IsChecked != true)
+        {
+            loadingTheme = true;
+            try { card.IsChecked = true; }
+            finally { loadingTheme = false; }
+        }
+    }
+
     private async Task<string> StartupTextAsync() => Text.Get("Startup" + await shell.StartupStateAsync());
     private async Task<bool> RestoreAsync()
     {

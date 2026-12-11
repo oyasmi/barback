@@ -43,6 +43,7 @@ public static class Dialog
         if (owner is not null) window.Owner = owner;
         window.SetResourceReference(Window.BackgroundProperty, "SurfaceBrush");
         window.SetResourceReference(Window.ForegroundProperty, "PrimaryTextBrush");
+        WorkbenchTheme.TrackWindow(window);
 
         var (glyph, brush) = tone switch
         {

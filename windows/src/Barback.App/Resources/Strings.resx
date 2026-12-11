@@ -670,6 +670,15 @@ Active processes will stop. Configuration, execution history, and application-ow
   <data name="ThemeDark" xml:space="preserve">
     <value>Dark</value>
   </data>
+  <data name="ThemeEffectiveDark" xml:space="preserve">
+    <value>Currently following Windows dark appearance.</value>
+  </data>
+  <data name="ThemeEffectiveLight" xml:space="preserve">
+    <value>Currently following Windows light appearance.</value>
+  </data>
+  <data name="ThemeHighContrastNote" xml:space="preserve">
+    <value>Windows high contrast is active; system colors take precedence.</value>
+  </data>
   <data name="NotificationHint" xml:space="preserve">
     <value>Notify for failures and problems that need action. Routine success stays quiet.</value>
   </data>

@@ -35,8 +35,8 @@ internal sealed class TrayIcons : IDisposable
         var highContrast = SystemParameters.HighContrast;
         var ring = highContrast ? D.SystemColors.Window : TaskbarIsLight() ? D.Color.FromArgb(243, 243, 243) : D.Color.FromArgb(32, 32, 32);
         var nextNormal = new D.Icon(brand, size);
-        var nextBusy = Badge(size, highContrast ? D.SystemColors.Highlight : D.Color.FromArgb(0xE0, 0x9B, 0x1A), ring);
-        var nextAttention = Badge(size, highContrast ? D.SystemColors.HotTrack : D.Color.FromArgb(0xD1, 0x34, 0x38), ring);
+        var nextBusy = Badge(size, highContrast ? D.SystemColors.Highlight : D.Color.FromArgb(0xE5, 0xA4, 0x3B), ring);
+        var nextAttention = Badge(size, highContrast ? D.SystemColors.HotTrack : D.Color.FromArgb(0xD2, 0x41, 0x3D), ring);
         normal = nextNormal; busy = nextBusy; attention = nextAttention;
         return [.. previous];
     }

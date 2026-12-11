@@ -45,12 +45,14 @@ public sealed class TrayAdapter : IDisposable
         trayMenu.Items.Add(Text.Get("Activity"), null, async (_, _) => await main.ShowPageAsync(1));
         trayMenu.Items.Add(Text.Get("Settings"), null, async (_, _) => await main.ShowPageAsync(3));
         trayMenu.Items.Add(Text.Get("Exit"), null, async (_, _) => await exit());
+        WorkbenchTheme.ApplyTrayMenuTheme(trayMenu);
         var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "Barback.ico");
         brand = File.Exists(iconPath) ? new System.Drawing.Icon(iconPath) : (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
         badges = new(brand);
         icon = new() { Icon = badges.For(TrayState.Normal), Text = "Barback", Visible = true, ContextMenuStrip = trayMenu };
         panel = new Window { Title = "Barback", Width = 460, MaxHeight = SystemParameters.WorkArea.Height * 0.7, SizeToContent = SizeToContent.Height, ShowInTaskbar = false, ResizeMode = ResizeMode.NoResize, WindowStyle = WindowStyle.ToolWindow, Topmost = true, FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"), FontSize = 14 };
         panel.SetResourceReference(Window.BackgroundProperty, "SurfaceBrush"); panel.SetResourceReference(Window.ForegroundProperty, "PrimaryTextBrush");
+        WorkbenchTheme.TrackWindow(panel);
         var root = new DockPanel(); root.SetResourceReference(Panel.BackgroundProperty, "SurfaceBrush"); panel.Content = root;
         var open = MainWindow.Button("OpenWorkbench", async () => { HidePanel(); await main.ShowPageAsync(0); });
         open.Margin = new(16, 8, 16, 16); DockPanel.SetDock(open, Dock.Bottom); root.Children.Add(open);
@@ -117,6 +119,7 @@ public sealed class TrayAdapter : IDisposable
     private void ThemeChanged()
     {
         foreach (var row in rows) row.RefreshTheme();
+        WorkbenchTheme.ApplyTrayMenuTheme(trayMenu);
         var oldIcons = badges.Rebuild();
         try { if (shownState is TrayState state) SetIcon(state, force: true); }
         finally { foreach (var old in oldIcons) old.Dispose(); }

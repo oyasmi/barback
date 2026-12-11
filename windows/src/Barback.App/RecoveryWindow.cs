@@ -16,6 +16,7 @@ public sealed class RecoveryWindow : Window
         this.root = root; Title = Text.Get("RecoveryTitle"); Width = 760; Height = 440; MinWidth = 540; MinHeight = 360; WindowStartupLocation = WindowStartupLocation.CenterScreen;
         FontFamily = new System.Windows.Media.FontFamily("Segoe UI Variable Text, Segoe UI"); FontSize = 14;
         SetResourceReference(BackgroundProperty, "SurfaceBrush"); SetResourceReference(ForegroundProperty, "PrimaryTextBrush");
+        WorkbenchTheme.TrackWindow(this);
         source.Style = (Style)FindResource("WorkbenchInput");
         source.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("BackupFile"));
         var panel = new StackPanel { Margin = new(24) }; Content = new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
