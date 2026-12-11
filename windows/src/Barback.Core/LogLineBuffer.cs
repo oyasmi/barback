@@ -26,6 +26,7 @@ public sealed class LogLineBuffer(int maxLines = LogLineBuffer.DefaultMaxLines, 
     public string? Partial { get { var text = Clean(pending.ToString()); return text.Length == 0 ? null : text; } }
 
     private static readonly SearchValues<char> ControlChars = SearchValues.Create("\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u000A\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F");
+    private static readonly SearchValues<char> MultilineControlChars = SearchValues.Create("\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\u0008\u000B\u000C\u000D\u000E\u000F\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001A\u001B\u001C\u001D\u001E\u001F");
     private static readonly SearchValues<char> LineBreaks = SearchValues.Create("\r\n");
 
     public LogBufferDelta Append(string decoded)
@@ -110,6 +111,21 @@ public sealed class LogLineBuffer(int maxLines = LogLineBuffer.DefaultMaxLines, 
         {
             var c = text[i];
             if (c == '\u001b') i = SkipEscape(text, i);
+            else if (c < ' ' && c != '\t') i++;
+            else { sb.Append(c); i++; }
+        }
+        return sb.ToString();
+    }
+    /// <summary>Strips terminal escape sequences and C0 controls while preserving LF line boundaries for multi-line search and context views.</summary>
+    public static string CleanMultiline(string text)
+    {
+        if (text.AsSpan().IndexOfAny(MultilineControlChars) < 0) return text;
+        var sb = new StringBuilder(text.Length);
+        for (int i = 0; i < text.Length;)
+        {
+            var c = text[i];
+            if (c == '\u001b') i = SkipEscape(text, i);
+            else if (c == '\n') { sb.Append('\n'); i++; }
             else if (c < ' ' && c != '\t') i++;
             else { sb.Append(c); i++; }
         }

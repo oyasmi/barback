@@ -514,7 +514,7 @@ public sealed class Supervisor : IAsyncDisposable
             cancellationToken.ThrowIfCancellationRequested();
             if (StorageError is null && !await store.HasUnfinishedRunsAsync().ConfigureAwait(false)) await store.MarkCleanAsync().ConfigureAwait(false);
         }
-        catch
+        catch (OperationCanceledException)
         {
             await Enqueue(() =>
             {
@@ -527,6 +527,13 @@ public sealed class Supervisor : IAsyncDisposable
                 }
                 return Task.CompletedTask;
             }).ConfigureAwait(false);
+            throw;
+        }
+        catch
+        {
+            // A timed-out or failed shutdown (e.g. SessionEnding cleanup timeout) must preserve
+            // ResumeAfterAppExit so already-stopped services still recover on next launch (design.md §4.3).
+            await Enqueue(() => { exiting = false; return Task.CompletedTask; }).ConfigureAwait(false);
             throw;
         }
     }

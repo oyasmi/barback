@@ -256,6 +256,8 @@ public sealed class EditorView : UserControl, IDisposable
         catch (Exception ex) { SetFeedback(Text.Get("Error") + "\n" + ex.Message, isError: true); return false; }
         finally { busy = false; body.IsEnabled = true; UpdateDirty(); }
     }
+    public bool IsBusy => busy;
+    public bool HasUnsavedChanges => DraftFingerprint() != baseline;
     public async Task<bool> RequestLeaveAsync()
     {
         if (busy) return false;

@@ -157,6 +157,46 @@ public class SupervisorRecoveryTests
     }
 
 
+    [Fact]
+    public async Task TimedOutShutdownPreservesResumeMarkerForAlreadyStoppedServices()
+    {
+        var root = SupervisorFixture.Temp(); try
+        {
+            var store = new MemoryStore();
+            var clean = SupervisorFixture.Config(root) with { Name = "clean", Policy = new() { Autostart = true, StartSeconds = 0, Restart = RestartPolicy.Never } };
+            var stuck = SupervisorFixture.Config(root) with { Name = "stuck", Policy = new() { Autostart = true, StartSeconds = 0, Restart = RestartPolicy.Never } };
+            store.Configs.AddRange([clean, stuck]);
+            var host = new FakeHost(store);
+            await using (var supervisor = new Supervisor(store, host, new ActorClock(), root))
+            {
+                await supervisor.InitializeAsync();
+                await SupervisorFixture.Until(() => host.Runs.Length == 2 && host.Runs.All(r => r.Activated));
+                var stuckRunId = supervisor.Snapshot.Single(s => s.Config.Id == stuck.Id).Runtime.RunId;
+                host.Runs.Single(r => r.Id == stuckRunId).CleanupFailures = 10;
+                await Assert.ThrowsAsync<InvalidOperationException>(() => supervisor.ShutdownAsync(TimeSpan.FromMilliseconds(150), forceBudget: TimeSpan.FromMilliseconds(150)));
+                Assert.True(supervisor.Snapshot.Single(s => s.Config.Id == clean.Id).Runtime.ResumeAfterAppExit);
+                foreach (var run in host.Runs) await run.DisposeAsync();
+            }
+            Assert.True(store.Runtime[clean.Id].ResumeAfterAppExit);
+            store.Interrupted = true;
+            var nextHost = new FakeHost(store);
+            await using var next = new Supervisor(store, nextHost, new ActorClock(), root);
+            await next.InitializeAsync();
+            await SupervisorFixture.Until(() => nextHost.Runs.Any(r => store.Runs.Any(rec => rec.Id == r.Id && rec.ProgramId == clean.Id)));
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+
+    [Fact]
+    public void AssemblyVersionIsConfiguredFromBuildProps()
+    {
+        var version = typeof(Supervisor).Assembly.GetName().Version;
+        Assert.NotNull(version);
+        Assert.NotEqual(new Version(1, 0, 0, 0), version);
+    }
+
+
     [Fact] // F5
     public async Task ClearFailureReleasesUnverifiableOldProcessSoStartWorks()
     {

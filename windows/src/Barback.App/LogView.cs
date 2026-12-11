@@ -352,7 +352,7 @@ public sealed class LogView : UserControl, IDisposable
                         var incremental = new IncrementalLogDecoder(encoding); var bytes = new byte[65536]; string carry = ""; long offset = 0; int n;
                         while ((n = await input.ReadAsync(bytes, cancellation).ConfigureAwait(false)) > 0)
                         {
-                            var block = carry + LogLineBuffer.Clean(incremental.Decode(bytes.AsSpan(0, n))); var start = 0;
+                            var block = carry + LogLineBuffer.CleanMultiline(incremental.Decode(bytes.AsSpan(0, n))); var start = 0;
                             while ((start = block.IndexOf(needle, start, StringComparison.OrdinalIgnoreCase)) >= 0)
                             {
                                 result.Add(new(file, offset - carry.Length + start, needle, fileIdentity, Preview(block, start, needle.Length))); start += needle.Length;
@@ -419,7 +419,7 @@ public sealed class LogView : UserControl, IDisposable
                 var decoding = new IncrementalLogDecoder(encoding); var bytes = new byte[65536]; var text = new StringBuilder(); long offset = 0; int count;
                 while (offset < last && (count = await input.ReadAsync(bytes, cancellation).ConfigureAwait(false)) > 0)
                 {
-                    var block = LogLineBuffer.Clean(decoding.Decode(bytes.AsSpan(0, count)));
+                    var block = LogLineBuffer.CleanMultiline(decoding.Decode(bytes.AsSpan(0, count)));
                     int from = (int)Math.Clamp(first - offset, 0, block.Length), to = (int)Math.Clamp(last - offset, 0, block.Length);
                     if (to > from) text.Append(block.AsSpan(from, to - from));
                     offset += block.Length;

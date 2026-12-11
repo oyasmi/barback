@@ -34,16 +34,16 @@ public partial class App : Application
             try { Dialog.Notify(args.Exception.Message, DialogTone.Error); }
             catch (Exception dialogError) { log.Error("dispatcher", "Error dialog failed.", dialogError); MessageBox.Show(args.Exception.Message, "Barback", MessageBoxButton.OK, MessageBoxImage.Error); }
         };
-        using var identity = WindowsIdentity.GetCurrent();
-        if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) { MessageBox.Show("Barback must run as a standard user. Close it and launch without administrator privileges.", "Barback"); Shutdown(1); return; }
-        shell = new(); shell.Log = log;
-        Guid? notificationProgram = null;
-        instance = new(shell.Packaged, () => Dispatcher.BeginInvoke(() => OpenMain()));
-        if (!instance.IsOwner) { if (!await instance.ActivateExistingAsync()) MessageBox.Show("Barback is already running in another session or cannot be reached.", "Barback"); Shutdown(); return; }
-        // Keep notification failures outside supervision initialization.
-        shell.RegisterNotifications(id => Dispatcher.BeginInvoke(() => { notificationProgram = id; if (MainWindow is MainWindow main) { OpenMain(); main.SelectProgram(id); } }));
         try
         {
+            using var identity = WindowsIdentity.GetCurrent();
+            if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) { MessageBox.Show("Barback must run as a standard user. Close it and launch without administrator privileges.", "Barback"); Shutdown(1); return; }
+            shell = new(); shell.Log = log;
+            Guid? notificationProgram = null;
+            instance = new(shell.Packaged, () => Dispatcher.BeginInvoke(() => OpenMain()));
+            if (!instance.IsOwner) { if (!await instance.ActivateExistingAsync()) MessageBox.Show("Barback is already running in another session or cannot be reached.", "Barback"); Shutdown(); return; }
+            // Keep notification failures outside supervision initialization.
+            shell.RegisterNotifications(id => Dispatcher.BeginInvoke(() => { notificationProgram = id; if (MainWindow is MainWindow main) { OpenMain(); main.SelectProgram(id); } }));
             Directory.CreateDirectory(shell.Root);
             var sid = identity.User!;
             var acl = new System.Security.AccessControl.DirectorySecurity(); acl.SetAccessRuleProtection(true, false);
@@ -105,9 +105,10 @@ public partial class App : Application
         }
         catch (Exception ex)
         {
-            log.Error("app", "Barback could not open its data.", ex);
-            MessageBox.Show("Barback could not open its data. Existing files were preserved.\n" + ex.Message + "\n" + shell.Root, "Barback", MessageBoxButton.OK, MessageBoxImage.Error);
-            if (supervisor is not null) await supervisor.DisposeAsync(); if (store is not null) await store.DisposeAsync(); tray?.Dispose(); shell.Dispose(); instance?.Dispose(); instance = null; Shutdown(1);
+            log.Error("app", "Barback could not start.", ex);
+            var location = shell is null ? "" : "\n" + shell.Root;
+            MessageBox.Show("Barback could not open its data. Existing files were preserved.\n" + ex.Message + location, "Barback", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (supervisor is not null) await supervisor.DisposeAsync(); if (store is not null) await store.DisposeAsync(); tray?.Dispose(); shell?.Dispose(); instance?.Dispose(); instance = null; Shutdown(1);
         }
     }
     /// <summary>Synchronous and bounded: WPF shuts the dispatcher down as soon as this handler returns.</summary>
@@ -160,7 +161,16 @@ public partial class App : Application
     {
         if (exiting || supervisor is null) return;
         if (MainWindow is MainWindow workbench && !await workbench.RequestLeaveEditorAsync()) return;
-        foreach (var editor in Windows.OfType<Window>().Where(w => w is EditorWindow or EnvironmentWindow).ToArray()) { editor.Close(); if (Windows.OfType<Window>().Contains(editor)) return; }
+        foreach (var window in Windows.OfType<Window>().Where(w => w is EditorWindow or EnvironmentWindow).ToArray())
+        {
+            bool closed = window switch
+            {
+                EditorWindow editor => await editor.RequestCloseAsync(),
+                EnvironmentWindow env => await env.RequestCloseAsync(),
+                _ => true
+            };
+            if (!closed) return;
+        }
         var active = supervisor.Snapshot.Where(s => s.Runtime.Active).ToArray();
         if (active.Length > 0)
         {

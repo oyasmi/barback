@@ -16,10 +16,26 @@ public sealed class EditorWindow : Window
         editor = new(supervisor, config); Content = editor; editor.CancelRequested += (_, _) => Close();
         Closing += OnClosing; Closed += (_, _) => editor.Dispose();
     }
+    public async Task<bool> RequestCloseAsync()
+    {
+        if (allowClose) return true;
+        if (!await editor.RequestLeaveAsync()) return false;
+        allowClose = true;
+        Close();
+        return true;
+    }
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
         if (allowClose) return;
+        if (!editor.IsBusy && !editor.HasUnsavedChanges) return;
         e.Cancel = true;
-        if (await editor.RequestLeaveAsync()) { allowClose = true; Close(); }
+        if (editor.IsBusy) return;
+        if (await editor.RequestLeaveAsync())
+        {
+            allowClose = true;
+            // Defer Close() out of the active OnClosing frame so synchronous returns (e.g. "Discard")
+            // are not ignored by WPF while _isClosing is true.
+            _ = Dispatcher.BeginInvoke(() => Close());
+        }
     }
 }

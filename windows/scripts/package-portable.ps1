@@ -17,7 +17,7 @@ try {
     New-Item $stage -ItemType Directory -Force | Out-Null
     foreach ($project in @('src/Barback.App','src/Barback.ConsoleHost')) {
         # English resources are embedded; the UI additionally supports simplified Chinese.
-        & dotnet publish $project -c Release -r "win-$Architecture" --self-contained $selfContainedValue -p:SatelliteResourceLanguages=zh-Hans -p:Platform=$Architecture -p:RestoreLockedMode=true -p:NuGetAudit=false -p:PublishSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false -m:1 -o $stage
+        & dotnet publish $project -c Release -r "win-$Architecture" --self-contained $selfContainedValue -p:SatelliteResourceLanguages=zh-Hans -p:Platform=$Architecture -p:Version=$Version -p:RestoreLockedMode=true -p:NuGetAudit=false -p:PublishSingleFile=false -p:PublishTrimmed=false -p:DebugType=None -p:DebugSymbols=false -m:1 -o $stage
         if ($LASTEXITCODE) { throw "Portable publish failed: $project" }
     }
     Copy-Item packaging/Assets $stage -Recurse -Force

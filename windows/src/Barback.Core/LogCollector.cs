@@ -69,10 +69,12 @@ public sealed class LogCollector : IAsyncDisposable
         for (int i = segments - 1; i >= 1; i--) if (File.Exists(path + "." + i)) File.Move(path + "." + i, path + "." + (i + 1), true);
         if (File.Exists(path)) File.Move(path, path + ".1", true);
     }
-    private void Release(long bytes) { globalQuota?.Release(bytes); runQuota?.Release(bytes); }
+    private void ReleaseReservation(long bytes) { globalQuota?.Release(bytes); runQuota?.Release(bytes); }
     private void DeleteSegment(string file)
     {
-        if (!File.Exists(file)) return; long bytes = new FileInfo(file).Length; File.Delete(file); Release(bytes);
+        // Deleting a rotated segment frees global disk quota, but must not refund the per-run
+        // output limit (Oneshot 50 MiB is a cumulative cap per run, design.md §7).
+        if (!File.Exists(file)) return; long bytes = new FileInfo(file).Length; File.Delete(file); globalQuota?.Release(bytes);
     }
     private enum ReserveResult { Ok, RunLimit, GlobalLimit }
     /// <summary>The global budget is only reported as pressured by the caller once it knows rotating its own segments cannot help.</summary>
@@ -147,7 +149,7 @@ public sealed class LogCollector : IAsyncDisposable
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        if (reserved) Release(chunk.Length);
+                        if (reserved) ReleaseReservation(chunk.Length);
                         Drop(chunk.Length);
                         if (output is not null) { try { await output.DisposeAsync().ConfigureAwait(false); } catch (IOException) { } output = null; segmentWritten = 0; }
                         retryAt = Environment.TickCount64 + 30_000;

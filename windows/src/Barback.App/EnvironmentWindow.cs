@@ -100,11 +100,25 @@ public sealed class EnvironmentWindow : Window
         catch (Exception ex) { error.Text = ex.Message; }
         finally { busy = false; }
     }
+    public async Task<bool> RequestCloseAsync()
+    {
+        if (allowClose) return true;
+        if (!loaded || Fingerprint() == baseline) { allowClose = true; Close(); return true; }
+        if (busy) return false;
+        var answer = Dialog.SaveChanges(this);
+        if (answer is null) return false;
+        if (answer == true) { await SaveAsync(); if (Fingerprint() != baseline) return false; }
+        allowClose = true;
+        Close();
+        return true;
+    }
     private async void OnClosing(object? sender, CancelEventArgs e)
     {
         if (allowClose || !loaded || Fingerprint() == baseline) return; e.Cancel = true; if (busy) return;
         var answer = Dialog.SaveChanges(this);
         if (answer is null) return; if (answer == true) { await SaveAsync(); if (Fingerprint() != baseline) return; }
-        allowClose = true; Close();
+        allowClose = true;
+        // Defer Close() out of the active OnClosing frame so synchronous "Discard" is not swallowed by WPF.
+        _ = Dispatcher.BeginInvoke(() => Close());
     }
 }

@@ -64,7 +64,7 @@ public sealed class SingleInstance : IDisposable
             await pipe.WriteAsync(new byte[] { 1, 0, 0, 0, 1 }).ConfigureAwait(false);
             return true;
         }
-        catch (Exception ex) when (ex is IOException or TimeoutException or ArgumentException) { return false; }
+        catch (Exception ex) when (ex is IOException or TimeoutException or ArgumentException or System.ComponentModel.Win32Exception or InvalidOperationException) { return false; }
     }
     public void Dispose()
     {

@@ -29,7 +29,7 @@ try {
     if ($LASTEXITCODE) { throw 'Locked dependency restore failed.' }
     $selfContainedValue=if ($SelfContained) { 'true' } else { 'false' }
     foreach ($project in @('src/Barback.App','src/Barback.ConsoleHost')) {
-        & dotnet publish $project -c Release -r "win-$Architecture" --self-contained $selfContainedValue --no-restore -p:Platform=$Architecture -m:1 -o $stage
+        & dotnet publish $project -c Release -r "win-$Architecture" --self-contained $selfContainedValue --no-restore -p:Platform=$Architecture -p:Version=$Version -m:1 -o $stage
         if ($LASTEXITCODE) { throw "Publish failed: $project" }
     }
     Copy-Item packaging/Assets $stage -Recurse -Force

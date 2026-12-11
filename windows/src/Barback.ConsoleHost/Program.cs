@@ -3,6 +3,10 @@ using Barback.Core;
 using Barback.Windows;
 // No configuration, persistent state, logging, restart logic, or Job handles live here.
 if (args.Length != 2 || !int.TryParse(args[1], out var owner)) return 2;
+// Shield this relay host from Ctrl+C / Ctrl+Break broadcast to the shared console (group 0)
+// so target-initiated console signals do not kill the host and make the app terminate the Job.
+Native.ConsoleCtrlHandler ctrlHandler = static ctrlType => ctrlType is 0 or 1;
+_ = Native.SetConsoleCtrlHandler(ctrlHandler, true);
 try
 {
     using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -45,3 +49,4 @@ try
     }
 }
 catch { return 8; } // App observes EOF and kills the entire Job; no secret-bearing error output.
+finally { GC.KeepAlive(ctrlHandler); }

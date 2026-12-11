@@ -685,33 +685,39 @@ public partial class MainWindow : Window
     /// </summary>
     private async Task RefreshRecordsAsync()
     {
-        if (loadingRecords || closed) return;
-        loadingRecords = true; recordsDirty = false;
+        if (closed) return;
+        if (loadingRecords) { recordsDirty = true; return; }
+        loadingRecords = true;
         try
         {
-            var version = store.RunsVersion; var programId = historical?.ProgramId ?? selected?.Id;
-            if (programId != programRunsFor || version != programRunsVersion)
+            do
             {
-                RunRecord[] runs = programId is Guid id ? [.. await store.RunsAsync(id, ProgramRunLimit)] : [];
-                if (closed) return;
-                bool sameProgram = programRunsFor == programId;
-                programRunsFor = programId; programRunsVersion = version;
-                if (!sameProgram || !programRuns.SequenceEqual(runs)) { programRuns = runs; UpdateProgramHistory(); }
+                recordsDirty = false;
+                var version = store.RunsVersion; var programId = historical?.ProgramId ?? selected?.Id;
+                if (programId != programRunsFor || version != programRunsVersion)
+                {
+                    RunRecord[] runs = programId is Guid id ? [.. await store.RunsAsync(id, ProgramRunLimit)] : [];
+                    if (closed) return;
+                    bool sameProgram = programRunsFor == programId;
+                    programRunsFor = programId; programRunsVersion = version;
+                    if (!sameProgram || !programRuns.SequenceEqual(runs)) { programRuns = runs; UpdateProgramHistory(); }
+                }
+                if (page == "activity" && ActivityTabs.SelectedIndex == 0 && version != activityRunsVersion)
+                {
+                    var runs = (await store.RunsAsync()).ToArray(); if (closed) return;
+                    activityRunsVersion = version;
+                    if (!activityRuns.SequenceEqual(runs)) { activityRuns = runs; FilterHistory(); }
+                }
+                var eventVersion = store.EventsVersion;
+                if (page == "activity" && ActivityTabs.SelectedIndex == 1 && eventVersion != eventsVersion)
+                {
+                    var events = (await store.EventsAsync()).ToArray(); if (closed) return;
+                    eventsVersion = eventVersion;
+                    if (!loadedEvents.SequenceEqual(events)) { loadedEvents = events; FilterEvents(); }
+                }
+                UpdateDetails();
             }
-            if (page == "activity" && ActivityTabs.SelectedIndex == 0 && version != activityRunsVersion)
-            {
-                var runs = (await store.RunsAsync()).ToArray(); if (closed) return;
-                activityRunsVersion = version;
-                if (!activityRuns.SequenceEqual(runs)) { activityRuns = runs; FilterHistory(); }
-            }
-            var eventVersion = store.EventsVersion;
-            if (page == "activity" && ActivityTabs.SelectedIndex == 1 && eventVersion != eventsVersion)
-            {
-                var events = (await store.EventsAsync()).ToArray(); if (closed) return;
-                eventsVersion = eventVersion;
-                if (!loadedEvents.SequenceEqual(events)) { loadedEvents = events; FilterEvents(); }
-            }
-            UpdateDetails();
+            while (recordsDirty && !closed);
         }
         catch { recordsDirty = true; throw; }
         finally { loadingRecords = false; }

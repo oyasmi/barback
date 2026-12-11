@@ -99,6 +99,32 @@ public class LogCollectorTests
     }
 
     [Fact]
+    public async Task OneShotRunLimitIsNotBypassedBySegmentRotation()
+    {
+        var root = TempDir();
+        try
+        {
+            var file = Path.Combine(root, "stdout.log");
+            // Segment capacity across active + 2 rotated segments is 48 KiB (3 x 16 KiB chunks),
+            // smaller than the 64 KiB (4 x 16 KiB) run cap; rotating out .2 must free global quota
+            // without refunding runQuota, so the 5th chunk hits the run output limit.
+            var global = new LogQuota(1024L * 1024 * 1024);
+            var run = new LogQuota(65536);
+            var input = new ThrottledStream(new byte[81920]);
+            var collector = new LogCollector(input, file, 16384, 2, _ => { }, global, run);
+            await WaitAsync(() => input.Eof);
+            await collector.DisposeAsync();
+            Assert.Equal(65536, run.UsedBytes);
+            Assert.Equal(16384, collector.DroppedBytes);
+            Assert.True(global.UsedBytes <= 49152);
+            var gaps = await File.ReadAllLinesAsync(file + ".gaps");
+            Assert.Single(gaps);
+            Assert.Contains("run-output-limit reached at 65536", gaps[0]);
+        }
+        finally { Directory.Delete(root, true); }
+    }
+
+    [Fact]
     public async Task GlobalLimitWithNothingToRotateDropsRaisesPressureAndRecoversAfterRelease()
     {
         var root = TempDir();
