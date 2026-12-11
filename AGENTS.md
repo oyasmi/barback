@@ -23,7 +23,7 @@ barback/
 ├── README.md / README.en.md
 ├── .github/workflows/      # Independent CI & release pipelines
 │   ├── ci.yml              # macOS CI (check-strings, swift build -c release, swift test)
-│   ├── windows.yml         # Windows CI (build, test, x64/arm64 MSIX & Portable)
+│   ├── windows.yml         # Windows CI (build, test, x64/arm64 self-contained Portable ZIP)
 │   └── release.yml         # macOS GitHub Release on v* tag / workflow_dispatch
 ├── macos/                  # Native macOS app (Swift 6, AppKit/SwiftUI, SQLite)
 └── windows/                # Native Windows app (C#, .NET 10 LTS, WPF Fluent, SQLite)
@@ -79,7 +79,7 @@ Packaging notes:
 
 Strictly two targets:
 - **`Sources/BarbackCore`** — supervision kernel. **Must never import AppKit or SwiftUI.** All mutable state lives on a single serial dispatch queue (`barback.core`), making it lock-free and exhaustively testable without UI. State changes publish immutable snapshots to the main thread; core never reads state back from UI.
-- **`Sources/BarbackApp`** — UI layer (`NSStatusItem` left-click SwiftUI popover / right-click `NSMenu`, config window, log viewer, history, events, preferences, onboarding, supervisor-import sheet). Only reads published snapshots and posts commands to the core queue.
+- **`Sources/BarbackApp`** — UI layer (`NSStatusItem` left-click SwiftUI popover / right-click `NSMenu`, config window, log viewer, history, events, preferences). Only reads published snapshots and posts commands to the core queue.
 
 Key `BarbackCore` components:
 
@@ -89,12 +89,11 @@ Key `BarbackCore` components:
 | `StateMachine/OneshotStateMachine` | Pure reducer for one-shot commands (`IDLE`, `RUNNING`, `SUCCEEDED`, `FAILED`, `TIMEOUT`, `CANCELLED` — no autorestart/backoff). |
 | `Supervisor/Supervisor` | Executes reducer actions against real processes, timers, and `Store`; owns crash recovery, autostart, termination, and snapshot publishing. Injectable `logsDir` for tests. |
 | `Process/ProcessHost` | `posix_spawn` with `POSIX_SPAWN_SETSID` (session/pgid control for `stopAsGroup`/`killAsGroup`). Intentionally not Foundation `Process`. |
-| `Process/ExitWatcher` | `kqueue EVFILT_PROC/NOTE_EXIT` + `waitpid(WNOHANG)` — zero-polling exit detection, also works for adopted orphans after crash recovery. |
+| `Process/ExitWatcher` | `kqueue EVFILT_PROC/NOTE_EXIT` + `waitpid(WNOHANG)` — zero-polling exit detection for managed child processes. |
 | `Process/ProcSampler` | On-demand CPU/RSS sampling, active only while the status panel is open. |
 | `Scheduling/CronExpression` & `CronScheduler` | Five-field awake-only CRON scheduling for enabled one-shot commands; single shared wall-clock timer, suspended on sleep, never replays missed occurrences. |
 | `Log/LogManager` & `LogLineAssembler` | Child stdout/stderr fds write directly to log files (never piped through Barback); copy-then-truncate rotation keeps open fds valid; `LogLineAssembler` handles incremental UTF-8/ANSI-safe line assembly for viewers. |
 | `Store/Store` & `Store/Schema` | Single SQLite WAL database (`PRAGMA user_version` migrations gated independently in `Store.migrateIfNeeded`). Must only be called on `barback.core`. Restores latest JSON config backup on DB corruption. |
-| `Import/SupervisorImporter` | Pure-text parser for `supervisor` `[program:x]` INI sections producing non-destructive field-mapping previews. |
 
 ### Design Constraints & Invariants
 
@@ -136,8 +135,7 @@ On **Windows** (standard non-Administrator PowerShell, from `windows/`):
 ./scripts/run.ps1                                   # Publishes App + ConsoleHost + Assets to artifacts/dev/<arch>/ and launches
 ./scripts/test.ps1                                  # Publishes fixtures + runs Core, Storage, and real-Win32 Windows tests
 ./scripts/test-ui.ps1                               # Runs isolated x64 WPF workbench regression harness + screenshots
-./scripts/package-portable.ps1 -Architecture x64    # Self-contained portable ZIP (-FrameworkDependent optional)
-./scripts/package.ps1 -Architecture x64             # Unsigned MSIX (-SelfContained / signing params optional)
+./scripts/package-portable.ps1 -Architecture x64    # Self-contained portable ZIP (-Architecture arm64 optional)
 ```
 
 > Never launch `Barback.App` via bare `dotnet run`: `run.ps1` stages `Barback.ConsoleHost.exe` and `Assets/` alongside `Barback.App.exe`, which the app requires at runtime.
@@ -148,13 +146,9 @@ On **Linux / macOS** (cross-platform unit tests & managed-code compile check onl
 dotnet test tests/Barback.Core.Tests -c Release
 dotnet test tests/Barback.Storage.Tests -c Release
 dotnet test tests/Barback.Windows.Tests -c Release   # Win32-only tests auto-skip on non-Windows
-dotnet build Barback.sln -c Release \
-  -p:WindowsAppSDKSelfContained=false \
-  -p:AppxGeneratePriEnabled=false \
-  -p:MicrosoftWindowsAppSDKPackageDir=/tmp/wasdk-placeholder
 ```
 
-> Non-Windows checks validate managed code and core logic only — they **never** substitute for real Windows x64/ARM64 testing, WPF UI verification, DPAPI, Job Objects, Ctrl+Break, or MSIX release gates (see `windows/docs/implementation-status.md`).
+> Non-Windows checks validate managed code and core logic only — they **never** substitute for real Windows x64/ARM64 testing, WPF UI verification, DPAPI, Job Objects, or Ctrl+Break release gates (see `windows/docs/implementation-status.md`).
 
 ### Architecture
 
@@ -162,11 +156,11 @@ Five production projects in `windows/src/`:
 
 | Project | Role |
 | --- | --- |
-| `Barback.Core` | Cross-platform (`net10.0`) domain models, pure `Reducer.Apply`, `Reducer.SecondsUntilTick`, single-reader `Channel<SupervisorCommand>` `Supervisor`, `LogCollector`/`LogLineBuffer`/`LogQuota`, `NotificationThrottle`, `AppLog`, `SupervisorImporter`, validation. |
+| `Barback.Core` | Cross-platform (`net10.0`) domain models, pure `Reducer.Apply`, `Reducer.SecondsUntilTick`, single-reader `Channel<SupervisorCommand>` `Supervisor`, `LogCollector`/`LogLineBuffer`/`LogQuota`, `NotificationThrottle`, `AppLog`, validation. |
 | `Barback.Windows` | Win32 P/Invoke & `SafeHandle` wrappers (`Native.cs`), `WindowsProcessHost`, per-run Job Objects, `CreateProcessW`, PID + creation-time (+ boot-time) verification, restricted named-pipe `HostProtocol`. |
 | `Barback.ConsoleHost` | Per-run hidden console host (`Barback.ConsoleHost.exe`) that holds the target's console and delivers directed `Ctrl+Break` without attaching the UI process to consoles. |
-| `Barback.Storage` | SQLite WAL `SqliteStore`, schema migrations, versioned run/event queries, online backups (`ConfigurationBackupReader`), and current-user Windows DPAPI secret encryption (`ApplicationEnvironment`). |
-| `Barback.App` | Native WPF Fluent 3-column workbench, embedded editor & virtualized log viewer, WinForms `NotifyIcon` tray adapter with status badges, single-instance lock, notifications, recovery wizard. |
+| `Barback.Storage` | SQLite WAL `SqliteStore`, schema migrations, versioned run/event queries, online backups (`ConfigurationBackupReader`), and current-user Windows DPAPI secret encryption (`SecretEnvironment`). |
+| `Barback.App` | Native WPF Fluent 3-column workbench, embedded editor & virtualized log viewer, WinForms `NotifyIcon` tray adapter with status badges & balloon notifications, HKCU `Run` login startup, single-instance lock, recovery wizard. |
 
 Fixtures (`windows/fixtures/`): `Barback.TestChild`, `Barback.CrashHarness`, `Barback.UiHarness`.  
 Tests (`windows/tests/`): `Barback.Core.Tests`, `Barback.Storage.Tests`, `Barback.Windows.Tests`.
@@ -180,19 +174,19 @@ Tests (`windows/tests/`): `Barback.Core.Tests`, `Barback.Storage.Tests`, `Barbac
 - **Logs & secrets**: stdout/stderr are drained asynchronously through bounded buffers with `.gaps` markers so child processes never block on full pipes. Sensitive environment variables are encrypted via current-user DPAPI, redacted in exports/diagnostics, and marked `NeedsInput` if undecryptable.
 - **Localization**: maintain exact key parity between `windows/src/Barback.App/Resources/Strings.resx` (English) and `Strings.zh-Hans.resx` (Simplified Chinese).
 
-Key Windows docs: `windows/README.md`, `windows/docs/design.md`, `windows/docs/ui-redesign.md`, `windows/docs/interaction.md`, `windows/docs/validation.md`, `windows/docs/windows-test-runbook.md`, `windows/docs/implementation-status.md`, `windows/docs/adr-msix-virtualization.md`.
+Key Windows docs: `windows/README.md`, `windows/docs/design.md`, `windows/docs/ui-redesign.md`, `windows/docs/interaction.md`, `windows/docs/validation.md`, `windows/docs/windows-test-runbook.md`, `windows/docs/implementation-status.md`.
 
 ---
 
 ## CI, Versioning & Releases
 
 - **macOS CI** (`.github/workflows/ci.yml`): runs on `macos-15` (`Scripts/check-strings.py`, `swift build -c release`, `swift test`).
-- **Windows CI** (`.github/workflows/windows.yml`): runs on `windows-2025` when `windows/**` changes (`build.ps1`, `test.ps1`, plus `x64` & `arm64` MSIX and Portable ZIP packaging).
+- **Windows CI** (`.github/workflows/windows.yml`): runs on `windows-2025` when `windows/**` changes (`build.ps1`, `test.ps1`, plus `x64` & `arm64` self-contained Portable ZIP packaging).
 - **Release** (`.github/workflows/release.yml`): triggered by `v*` tag push or `workflow_dispatch`. Validates that tag `v<version>` matches `macos/Resources/Info.plist` `CFBundleShortVersionString`, builds/verifies macOS `arm64` `.dmg` & `.zip`, generates `SHA256SUMS.txt`, and publishes the GitHub Release.
 
 Version bump locations:
 - **macOS**: `macos/Resources/Info.plist` (`CFBundleShortVersionString` & `CFBundleVersion`), `macos/README.md`, `macos/README.en.md`, root `README.md` / `README.en.md`.
-- **Windows** (4-part `x.y.z.0`): `windows/packaging/AppxManifest.xml`, `windows/src/Barback.App/app.manifest`, `windows/scripts/package.ps1`, `windows/scripts/package-portable.ps1`, `windows/README.md`, root `README.md` / `README.en.md`.
+- **Windows** (4-part `x.y.z.0`): `windows/Directory.Build.props` (`AppVersion`), `windows/src/Barback.App/app.manifest`, `windows/scripts/package-portable.ps1`, `windows/README.md`, root `README.md` / `README.en.md`.
 
 ---
 

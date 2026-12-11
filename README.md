@@ -63,7 +63,7 @@ Barback 在两端共享一致的产品理念，但尊重各操作系统的原生
 | **Windows** | **开发预览（Preview）** | C# + .NET 10 LTS + WPF Fluent | Windows 10 2004 (19041)+ / Windows 11（x64 / ARM64） | Fluent 主工作台 + 系统托盘快捷面板、每实例独立 Win32 Job Object、`ConsoleHost` 受控停止、DPAPI 敏感变量加密 | **[Windows 使用与构建](windows/README.md)** · [总体设计](windows/docs/design.md) |
 
 > [!NOTE]
-> **关于 Windows 版当前状态**：Windows 端已完成核心功能、原生工作台 UI 及未签名 MSIX / 免安装 Portable 构建验证，目前处于**开发候选（Preview）**阶段，正式发布前的代码签名证书与全矩阵实机验收仍在进行中（详见 [Windows 开发验证记录](windows/docs/implementation-status.md)）。
+> **关于 Windows 版当前状态**：Windows 端已完成核心功能、原生工作台 UI 及自包含免安装 Portable ZIP 构建验证，目前处于**开发候选（Preview）**阶段，全矩阵实机验收仍在进行中（详见 [Windows 开发验证记录](windows/docs/implementation-status.md)）。
 
 ---
 
@@ -75,7 +75,7 @@ Barback 在两端共享一致的产品理念，但尊重各操作系统的原生
 
 1. 前往 [**GitHub Releases**](https://github.com/oyasmi/barback/releases/latest) 下载最新的 `Barback-<版本>-arm64.dmg`。
 2. 打开镜像，将 `Barback.app` 拖入 `Applications`（应用程序）文件夹。
-3. 启动后，状态栏右上角会出现酒杯图标，跟随首次引导即可添加你的第一个后台程序。
+3. 启动后，状态栏右上角会出现酒杯图标，点击即可打开面板并添加你的第一个后台程序。
 
 > 若使用未公证或自行编译的构建版本，首次打开被系统拦截时，在访达（Finder）中**右键点击 `Barback.app` → 选择「打开」**即可。
 
@@ -90,7 +90,7 @@ make                             # 编译并打包至 macos/dist/Barback.app 与
 cp -R dist/Barback.app /Applications/
 ```
 
-完整的键盘快捷键、面板操作与 `supervisor` 迁移说明请参阅 👉 **[macOS 完整指南](macos/README.md)**。
+完整的键盘快捷键与面板操作说明请参阅 👉 **[macOS 完整指南](macos/README.md)**。
 
 ---
 
@@ -107,14 +107,11 @@ cd barback/windows
 ./scripts/run.ps1
 ```
 
-如需打包**免安装目录版（Portable ZIP）**或未签名 MSIX：
+如需打包**免安装目录版（Portable ZIP）**：
 
 ```powershell
 # 生成免安装自包含 ZIP（解压后直接双击 Barback.App.exe 即可运行，无需预装 .NET）
 ./scripts/package-portable.ps1 -Architecture x64
-
-# 生成轻量级未签名 MSIX（目标机器需安装 .NET 10 Desktop Runtime）
-./scripts/package.ps1 -Architecture x64
 ```
 
 详细的工作台使用指南、环境变量加密、备份恢复与打包选项请参阅 👉 **[Windows 完整指南](windows/README.md)**。

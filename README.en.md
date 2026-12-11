@@ -63,7 +63,7 @@ Barback shares the same product philosophy across platforms while embracing nati
 | **Windows** | **Preview** | C# + .NET 10 LTS + WPF Fluent | Windows 10 2004 (19041)+ / Windows 11 (x64 / ARM64) | Fluent Workbench window + System Tray quick panel, per-run Win32 Job Objects, `ConsoleHost` graceful Ctrl+Break, DPAPI secret encryption | **[Windows Guide (ZH)](windows/README.md)** · [Design (ZH)](windows/docs/design.md) |
 
 > [!NOTE]
-> **Windows Preview Status**: The Windows implementation has completed core supervision, the native WPF Fluent workbench UI, and unsigned MSIX / Portable ZIP packaging, and is currently a **Development Candidate (Preview)**. Official code-signing certificates and full real-hardware release sign-off are still pending (see [implementation-status.md](windows/docs/implementation-status.md)).
+> **Windows Preview Status**: The Windows implementation has completed core supervision, the native WPF Fluent workbench UI, and self-contained Portable ZIP packaging, and is currently a **Development Candidate (Preview)**. Full real-hardware release sign-off is still pending (see [implementation-status.md](windows/docs/implementation-status.md)).
 
 ---
 
@@ -75,7 +75,7 @@ Barback shares the same product philosophy across platforms while embracing nati
 
 1. Download the latest `Barback-<version>-arm64.dmg` from [**GitHub Releases**](https://github.com/oyasmi/barback/releases/latest).
 2. Open the disk image and drag `Barback.app` into `/Applications`.
-3. Launch Barback — look for the cocktail glass icon in your menu bar and follow the quick onboarding prompt to add your first program.
+3. Launch Barback — look for the cocktail glass icon in your menu bar and click it to add your first program.
 
 > If Gatekeeper blocks an unsigned or self-built copy on first launch, **right-click `Barback.app` in Finder → Open → Open**.
 
@@ -90,7 +90,7 @@ make                             # builds macos/dist/Barback.app and .dmg
 cp -R dist/Barback.app /Applications/
 ```
 
-For keyboard shortcuts, panel details, and `supervisor` migration instructions, see the 👉 **[macOS Guide](macos/README.en.md)**.
+For keyboard shortcuts and panel details, see the 👉 **[macOS Guide](macos/README.en.md)**.
 
 ---
 
@@ -107,14 +107,11 @@ cd barback/windows
 ./scripts/run.ps1
 ```
 
-To create a **Portable ZIP** (no installation required) or an unsigned MSIX package:
+To create a **Portable ZIP** (no installation required):
 
 ```powershell
 # Self-contained portable ZIP — extract and run Barback.App.exe directly
 ./scripts/package-portable.ps1 -Architecture x64
-
-# Framework-dependent unsigned MSIX (~16 MB; requires .NET 10 Desktop Runtime)
-./scripts/package.ps1 -Architecture x64
 ```
 
 For workbench usage, DPAPI secret variables, backup/recovery, and build options, see the 👉 **[Windows Guide (Chinese)](windows/README.md)**.
