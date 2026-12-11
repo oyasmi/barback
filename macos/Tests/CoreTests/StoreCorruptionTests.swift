@@ -47,9 +47,15 @@ struct StoreCorruptionTests {
     @Test func anUndecodableNewestBackupFallsThroughToAnOlderOne() throws {
         let paths = try scratch()
         _ = try Store(dbPath: paths.db, backupsDir: paths.backups)
+        let backupDir = URL(fileURLWithPath: paths.backups, isDirectory: true)
+        let fm = FileManager.default
+        // Remove the empty snapshot written by the initial schema migration.
+        for backup in try fm.contentsOfDirectory(at: backupDir, includingPropertiesForKeys: nil) {
+            try fm.removeItem(at: backup)
+        }
         let older = try JSONEncoder().encode([Program(name: "older", kind: .service, command: "/bin/true")])
-        try Data("not-json".utf8).write(to: URL(fileURLWithPath: (paths.backups as NSString).appendingPathComponent("config-200.json")))
-        try older.write(to: URL(fileURLWithPath: (paths.backups as NSString).appendingPathComponent("config-100.json")))
+        try Data("not-json".utf8).write(to: backupDir.appendingPathComponent("config-200.json"))
+        try older.write(to: backupDir.appendingPathComponent("config-100.json"))
         try corrupt(paths.db)
         let recovered = try Store(dbPath: paths.db, backupsDir: paths.backups)
         #expect(recovered.restoredProgramCount == 1)
