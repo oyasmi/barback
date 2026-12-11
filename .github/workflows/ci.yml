@@ -23,10 +23,26 @@ jobs:
         run: Scripts/check-strings.py
 
       - name: swift build (Release)
-        run: swift build -c release
+        shell: bash
+        run: swift build -c release 2>&1 | tee "$RUNNER_TEMP/swift-build.log"
 
       - name: swift test
         # CoreTests is pure unit tests; ProcessTests/IntegrationTests spawn real processes
         # (Fixtures/testchild, /bin/sh) — none of them touch the network or need signing, so
         # the default runner image is enough.
-        run: swift test
+        shell: bash
+        run: swift test 2>&1 | tee "$RUNNER_TEMP/swift-test.log"
+
+      - name: Report Swift diagnostics
+        if: failure()
+        run: |
+          for log in "$RUNNER_TEMP/swift-build.log" "$RUNNER_TEMP/swift-test.log"; do
+            if [ -f "$log" ]; then
+              awk '/(^|[[:space:]])error: |✘ .*recorded an issue/ && !seen[$0]++ {
+                gsub(/%/, "%25")
+                gsub(/\r/, "%0D")
+                print "::error::" $0
+                if (++count == 10) exit
+              }' "$log"
+            fi
+          done
