@@ -171,8 +171,7 @@ struct PreferencesWindowView: View {
     private func refreshNotificationAuth() {
         guard Bundle.main.bundleIdentifier != nil else { return }
         Task { @MainActor in
-            let settings = await UNUserNotificationCenter.current().notificationSettings()
-            notificationAuth = settings.authorizationStatus
+            notificationAuth = await Self.notificationAuthorizationStatus()
         }
     }
 
@@ -180,8 +179,15 @@ struct PreferencesWindowView: View {
         guard Bundle.main.bundleIdentifier != nil, notificationAuth == .notDetermined else { return }
         Task { @MainActor in
             _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound])
-            let settings = await UNUserNotificationCenter.current().notificationSettings()
-            notificationAuth = settings.authorizationStatus
+            notificationAuth = await Self.notificationAuthorizationStatus()
+        }
+    }
+
+    private nonisolated static func notificationAuthorizationStatus() async -> UNAuthorizationStatus {
+        await withCheckedContinuation { continuation in
+            UNUserNotificationCenter.current().getNotificationSettings { settings in
+                continuation.resume(returning: settings.authorizationStatus)
+            }
         }
     }
 
