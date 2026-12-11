@@ -59,7 +59,7 @@ Barback shares the same product philosophy across platforms while embracing nati
 
 | Platform | Status | Tech Stack | Requirements | Experience & Process Model | Documentation |
 | --- | --- | --- | --- | --- | --- |
-| **macOS** | **Available (`v0.3.5`)** | Swift 6 + AppKit / SwiftUI | macOS 14+ (Apple Silicon; Universal 2 via source build) | Menu-bar-only app (`LSUIElement`), `posix_spawn` process groups, zero-polling `kqueue` exit events, **~1 MB** binary | **[macOS Guide](macos/README.en.md)** · [Design (ZH)](macos/docs/design.md) |
+| **macOS** | **Available (`v0.3.6`)** | Swift 6 + AppKit / SwiftUI | macOS 14+ (Apple Silicon; Universal 2 via source build) | Menu-bar-only app (`LSUIElement`), `posix_spawn` process groups, zero-polling `kqueue` exit events, **~1 MB** binary | **[macOS Guide](macos/README.en.md)** · [Design (ZH)](macos/docs/design.md) |
 | **Windows** | **Preview** | C# + .NET 10 LTS + WPF Fluent | Windows 10 2004 (19041)+ / Windows 11 (x64 / ARM64) | Fluent Workbench window + System Tray quick panel, per-run Win32 Job Objects, `ConsoleHost` graceful Ctrl+Break, DPAPI secret encryption | **[Windows Guide (ZH)](windows/README.md)** · [Design (ZH)](windows/docs/design.md) |
 
 > [!NOTE]

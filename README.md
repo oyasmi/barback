@@ -59,7 +59,7 @@ Barback 在两端共享一致的产品理念，但尊重各操作系统的原生
 
 | 平台 | 当前状态 | 技术栈 | 系统要求 | 交互形态与底层机制 | 文档入口 |
 | --- | --- | --- | --- | --- | --- |
-| **macOS** | **可用（v0.3.5）** | Swift 6 + AppKit / SwiftUI | macOS 14+（Apple Silicon，支持自编译 Universal 2） | 纯状态栏常驻（无 Dock 图标）、`posix_spawn` 进程组、`kqueue` 零轮询退出监听、约 **1 MB** 体积 | **[macOS 使用与构建](macos/README.md)** · [设计文档](macos/docs/design.md) |
+| **macOS** | **可用（v0.3.6）** | Swift 6 + AppKit / SwiftUI | macOS 14+（Apple Silicon，支持自编译 Universal 2） | 纯状态栏常驻（无 Dock 图标）、`posix_spawn` 进程组、`kqueue` 零轮询退出监听、约 **1 MB** 体积 | **[macOS 使用与构建](macos/README.md)** · [设计文档](macos/docs/design.md) |
 | **Windows** | **开发预览（Preview）** | C# + .NET 10 LTS + WPF Fluent | Windows 10 2004 (19041)+ / Windows 11（x64 / ARM64） | Fluent 主工作台 + 系统托盘快捷面板、每实例独立 Win32 Job Object、`ConsoleHost` 受控停止、DPAPI 敏感变量加密 | **[Windows 使用与构建](windows/README.md)** · [总体设计](windows/docs/design.md) |
 
 > [!NOTE]

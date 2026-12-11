@@ -7,7 +7,7 @@
 **面向 Windows 开发者的原生后台进程管理工作台**  
 统一管理你本机运行的开发服务、穿透隧道与批处理脚本——崩溃自动拉起、实时输出检索、托盘一键启停。
 
-![Status](https://img.shields.io/badge/Status-Preview%20(v0.3.5)-d97706)
+![Status](https://img.shields.io/badge/Status-Preview%20(v0.3.6)-d97706)
 ![Platform](https://img.shields.io/badge/Platform-Windows%2010%202004%2B%20%7C%2011%20(x64%20%2F%20ARM64)-0078D4)
 ![Stack](https://img.shields.io/badge/.NET%2010%20LTS-WPF%20Fluent-512BD4)
 [![Windows CI](https://github.com/oyasmi/barback/actions/workflows/windows.yml/badge.svg)](https://github.com/oyasmi/barback/actions/workflows/windows.yml)
@@ -63,7 +63,7 @@ cd windows
 ./scripts/package-portable.ps1 -Architecture x64
 ```
 
-生成产物位于 `windows/dist/Barback-0.3.5.0-x64-portable.zip`：
+生成产物位于 `windows/dist/Barback-0.3.6.0-x64-portable.zip`：
 
 1. 将整个压缩包**完整解压**到任意普通目录。
 2. 直接双击目录内的 **`Barback.App.exe`** 启动（请保持同目录下的 `Barback.ConsoleHost.exe`、`Assets` 及 DLL 完整，切勿单独拷走主程序 EXE）。

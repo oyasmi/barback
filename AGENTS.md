@@ -38,7 +38,7 @@ Boundary rules:
 
 ## macOS (`macos/`)
 
-**Status**: Shipping (`v0.3.5`). **Target**: macOS 14+ (Apple Silicon default; Universal 2 optional). **Stack**: Swift 6, SwiftPM, AppKit + SwiftUI, SQLite (`CSQLite` + system `libsqlite3`), zero third-party dependencies.
+**Status**: Shipping (`v0.3.6`). **Target**: macOS 14+ (Apple Silicon default; Universal 2 optional). **Stack**: Swift 6, SwiftPM, AppKit + SwiftUI, SQLite (`CSQLite` + system `libsqlite3`), zero third-party dependencies.
 
 ### Commands
 
@@ -125,7 +125,7 @@ Key macOS docs: `macos/docs/design.md`, `macos/docs/requirements.md`, `macos/doc
 
 ## Windows (`windows/`)
 
-**Status**: Development Candidate / Preview (`v0.3.5.0`). **Target**: Windows 10 2004 (`19041`)+ & Windows 11 (`x64` / `ARM64`). **Stack**: C# (`LangVersion` 14), `.NET 10 LTS` (pinned in `windows/global.json`), WPF with official Fluent theme, SQLite (`Microsoft.Data.Sqlite`).
+**Status**: Development Candidate / Preview (`v0.3.6.0`). **Target**: Windows 10 2004 (`19041`)+ & Windows 11 (`x64` / `ARM64`). **Stack**: C# (`LangVersion` 14), `.NET 10 LTS` (pinned in `windows/global.json`), WPF with official Fluent theme, SQLite (`Microsoft.Data.Sqlite`).
 
 ### Commands
 
