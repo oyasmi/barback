@@ -8,8 +8,9 @@
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
     <RuntimeIdentifiers>win-x64;win-arm64</RuntimeIdentifiers>
     <Deterministic>true</Deterministic>
-    <Version Condition="'$(Version)' == ''">0.3.6.0</Version>
-    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">$(Version)</AssemblyVersion>
-    <FileVersion Condition="'$(FileVersion)' == ''">$(Version)</FileVersion>
+    <AppVersion Condition="'$(AppVersion)' == ''">0.3.6.0</AppVersion>
+    <AssemblyVersion Condition="'$(AssemblyVersion)' == ''">$(AppVersion)</AssemblyVersion>
+    <FileVersion Condition="'$(FileVersion)' == ''">$(AppVersion)</FileVersion>
+    <InformationalVersion Condition="'$(InformationalVersion)' == ''">$(AppVersion)</InformationalVersion>
   </PropertyGroup>
 </Project>

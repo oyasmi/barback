@@ -61,7 +61,6 @@ public sealed class ProgramRow(ProgramSnapshot snapshot, Func<Guid, Task> primar
     public string MoreName => Text.Get("MoreActions") + " · " + Name;
     public bool CanAct => ProgramActionPolicy.Primary(Snapshot).Signal is not null;
     public Visibility ActionVisibility => !Snapshot.Config.Enabled && !Snapshot.Runtime.Active && Snapshot.Runtime.Phase != Phase.Backoff ? Visibility.Collapsed : Visibility.Visible;
-    public bool Pending => ProgramActionPolicy.HasPendingConfiguration(Snapshot);
     public AsyncCommand PrimaryCommand { get; } = new(_ => primary(snapshot.Config.Id), _ => true, error);
     public AsyncCommand MoreCommand { get; } = new(_ => more(snapshot.Config.Id), error: error);
     private static string FormatDetail(ProgramSnapshot value, ClockReading clock)
@@ -108,5 +107,4 @@ public sealed record HistoryRow(RunRecord Run, string ProgramName)
     public string DisplayOutcome => Text.Get(Run.Ended is not null && Run.Reason == EndReason.AppShutdown && Run.Outcome is Phase.Stopped or Phase.Cancelled ? "RunStoppedOnExit" : ProgramActionPolicy.Outcome(Run));
     public string DisplayCode => Run.ExitCode is uint code ? $"{code} (0x{code:X8})" : Text.Get("Unknown");
     public string Duration => Run.Ended is DateTimeOffset ended ? ProgramRow.Duration((ended - Run.Started).TotalSeconds) : "—";
-    public string Version => $"v{Run.ConfigVersion}";
 }

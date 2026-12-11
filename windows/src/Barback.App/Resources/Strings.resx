@@ -20,15 +20,6 @@
   <data name="AddOneshot" xml:space="preserve">
     <value>Add one-shot command</value>
   </data>
-  <data name="Import" xml:space="preserve">
-    <value>Migrate INI</value>
-  </data>
-  <data name="Start" xml:space="preserve">
-    <value>Start / Run</value>
-  </data>
-  <data name="Stop" xml:space="preserve">
-    <value>Stop / Cancel</value>
-  </data>
   <data name="Restart" xml:space="preserve">
     <value>Restart service</value>
   </data>
@@ -92,9 +83,6 @@
   <data name="Arguments" xml:space="preserve">
     <value>Arguments (one per line; empty lines are empty arguments)</value>
   </data>
-  <data name="Raw" xml:space="preserve">
-    <value>Advanced raw arguments (mutually exclusive with list)</value>
-  </data>
   <data name="WorkingDirectory" xml:space="preserve">
     <value>Working directory</value>
   </data>
@@ -143,20 +131,8 @@
   <data name="DirtyPrompt" xml:space="preserve">
     <value>Save your changes before leaving?</value>
   </data>
-  <data name="StopConfirm" xml:space="preserve">
-    <value>Stop all active services and one-shot commands? Counts will be recalculated when submitted.</value>
-  </data>
-  <data name="RestartConfirm" xml:space="preserve">
-    <value>Restart all enabled services? One-shot commands will not run.</value>
-  </data>
   <data name="ForceConfirm" xml:space="preserve">
     <value>Terminate the entire process tree immediately, skipping the grace period?</value>
-  </data>
-  <data name="ExitConfirm" xml:space="preserve">
-    <value>Exit Barback and stop all active programs?</value>
-  </data>
-  <data name="DeleteConfirm" xml:space="preserve">
-    <value>Delete configuration and history? Stop this program and confirm cleanup first.</value>
   </data>
   <data name="CopyConfirm" xml:space="preserve">
     <value>Duplicate configuration, including encrypted sensitive values? The copy will be disabled and will not autostart.</value>
@@ -209,9 +185,6 @@
   <data name="Follow" xml:space="preserve">
     <value>Follow output</value>
   </data>
-  <data name="Pause" xml:space="preserve">
-    <value>Pause scrolling</value>
-  </data>
   <data name="NoOutput" xml:space="preserve">
     <value>No output yet</value>
   </data>
@@ -221,12 +194,6 @@
   <data name="Pending" xml:space="preserve">
     <value>Saved configuration takes effect on next run.</value>
   </data>
-  <data name="ImportHint" xml:space="preserve">
-    <value>Preview only. Commands are never executed or translated. Imported drafts remain disabled.</value>
-  </data>
-  <data name="ImportSelected" xml:space="preserve">
-    <value>Import disabled drafts</value>
-  </data>
   <data name="Encoding" xml:space="preserve">
     <value>Log encoding code page</value>
   </data>
@@ -235,12 +202,6 @@
   </data>
   <data name="LogSegments" xml:space="preserve">
     <value>Retained rotated segments</value>
-  </data>
-  <data name="Status" xml:space="preserve">
-    <value>Status</value>
-  </data>
-  <data name="Pid" xml:space="preserve">
-    <value>Main PID</value>
   </data>
   <data name="ConfigVersion" xml:space="preserve">
     <value>Run configuration version</value>
@@ -254,9 +215,6 @@
   <data name="Code" xml:space="preserve">
     <value>Exit code</value>
   </data>
-  <data name="Reason" xml:space="preserve">
-    <value>Reason</value>
-  </data>
   <data name="Detail" xml:space="preserve">
     <value>Detail</value>
   </data>
@@ -269,14 +227,8 @@
   <data name="Unavailable" xml:space="preserve">
     <value>Unavailable</value>
   </data>
-  <data name="Busy" xml:space="preserve">
-    <value>Waiting for cleanup</value>
-  </data>
   <data name="InterruptedConfirm" xml:space="preserve">
     <value>The previous one-shot result is unknown. Run again using the current configuration?</value>
-  </data>
-  <data name="NoPrograms" xml:space="preserve">
-    <value>Add a service or one-shot command to get started.</value>
   </data>
   <data name="PhaseStopped" xml:space="preserve">
     <value>Stopped</value>
@@ -359,15 +311,6 @@
   <data name="HistoryLimit">
     <value>Retained completed runs</value>
   </data>
-  <data name="RerunConfirm">
-    <value>Run again using the current configuration? Previous one-shot side effects may be repeated.</value>
-  </data>
-  <data name="FullSearch">
-    <value>Search disk logs (up to 1,000 matches)</value>
-  </data>
-  <data name="CancelSearch">
-    <value>Cancel search</value>
-  </data>
   <data name="ClearUnresolvedConfirm" xml:space="preserve">
     <value>Barback recorded process {0} for "{1}" before it last stopped, and it may still be running. Check in Task Manager that this process has ended; continuing can cause a duplicate instance. Clear the failure anyway?</value>
   </data>
@@ -409,9 +352,6 @@
   </data>
   <data name="CloseContinues" xml:space="preserve">
     <value>Closing the window keeps programs running.</value>
-  </data>
-  <data name="LocalProcesses" xml:space="preserve">
-    <value>Local process management</value>
   </data>
   <data name="LocalOutput" xml:space="preserve">
     <value>Output stays on this computer</value>
@@ -793,24 +733,6 @@ Active processes will stop. Configuration, execution history, and application-ow
   <data name="EventInternalError" xml:space="preserve">
     <value>Internal error</value>
   </data>
-  <data name="ImportColumn" xml:space="preserve">
-    <value>Import</value>
-  </data>
-  <data name="ImportRenameHint" xml:space="preserve">
-    <value>Rename colliding names in the preview, or uncheck those rows to skip them.</value>
-  </data>
-  <data name="ImportConflictExisting" xml:space="preserve">
-    <value>Name already exists</value>
-  </data>
-  <data name="ImportConflictBatch" xml:space="preserve">
-    <value>Duplicate name in this import</value>
-  </data>
-  <data name="ImportNameRequired" xml:space="preserve">
-    <value>Name is required</value>
-  </data>
-  <data name="ImportBlocked" xml:space="preserve">
-    <value>{0} row(s) have name problems. Fix or uncheck them to import.</value>
-  </data>
   <data name="RestoredSuffix" xml:space="preserve">
     <value> (restored)</value>
   </data>
@@ -835,9 +757,6 @@ Active processes will stop. Configuration, execution history, and application-ow
   <data name="NeedsReentry" xml:space="preserve">
     <value>Needs re-entry</value>
   </data>
-  <data name="ApplicationEnvironmentNeedsInput" xml:space="preserve">
-    <value>Some application-level sensitive values cannot be decrypted. Programs cannot start until they are re-entered or deleted in Settings / Environment.</value>
-  </data>
   <data name="VariableName" xml:space="preserve">
     <value>Variable name</value>
   </data>
@@ -852,9 +771,6 @@ Active processes will stop. Configuration, execution history, and application-ow
   </data>
   <data name="SavedConfiguration" xml:space="preserve">
     <value>Saved. Changes apply on the next start.</value>
-  </data>
-  <data name="OpenSeparate" xml:space="preserve">
-    <value>Open in separate window</value>
   </data>
   <data name="SearchLoaded" xml:space="preserve">
     <value>Search loaded output</value>
@@ -873,9 +789,6 @@ Active processes will stop. Configuration, execution history, and application-ow
   </data>
   <data name="LogRotated" xml:space="preserve">
     <value>[output rotated]</value>
-  </data>
-  <data name="RecentOutput" xml:space="preserve">
-    <value>[showing recent output]</value>
   </data>
   <data name="NewOutput" xml:space="preserve">
     <value>New output · resume following to jump to the end.</value>
@@ -928,26 +841,14 @@ Active processes will stop. Configuration, execution history, and application-ow
   <data name="EnvironmentTitle" xml:space="preserve">
     <value>Environment variables</value>
   </data>
-  <data name="EditEnvironment" xml:space="preserve">
-    <value>Edit environment variables</value>
-  </data>
   <data name="StartupUnavailable" xml:space="preserve">
-    <value>Login startup is available in the signed installed version.</value>
+    <value>Could not access Windows startup settings.</value>
   </data>
   <data name="StartupEnabled" xml:space="preserve">
     <value>Enabled</value>
   </data>
   <data name="StartupDisabled" xml:space="preserve">
     <value>Disabled</value>
-  </data>
-  <data name="StartupDisabledByUser" xml:space="preserve">
-    <value>Disabled in Windows startup settings</value>
-  </data>
-  <data name="StartupDisabledByPolicy" xml:space="preserve">
-    <value>Disabled by system policy</value>
-  </data>
-  <data name="StartupEnabledByPolicy" xml:space="preserve">
-    <value>Enabled by system policy</value>
   </data>
   <data name="OK" xml:space="preserve">
     <value>OK</value>
@@ -979,9 +880,6 @@ Active processes will stop. Configuration, execution history, and application-ow
   <data name="WrapLines" xml:space="preserve">
     <value>Wrap lines</value>
   </data>
-  <data name="SearchLocation" xml:space="preserve">
-    <value>{0} · character {1}</value>
-  </data>
   <data name="StopWaitSeconds" xml:space="preserve">
     <value>Stop grace period (seconds)</value>
   </data>
@@ -1006,23 +904,8 @@ Active processes will stop. Configuration, execution history, and application-ow
   <data name="RestartNow" xml:space="preserve">
     <value>Restart now</value>
   </data>
-  <data name="Preview" xml:space="preserve">
-    <value>Preview</value>
-  </data>
-  <data name="ImportEmpty" xml:space="preserve">
-    <value>No [program:x] sections were found in the input.</value>
-  </data>
-  <data name="ImportOpenFile" xml:space="preserve">
-    <value>Open file...</value>
-  </data>
-  <data name="SearchingDisk" xml:space="preserve">
-    <value>Searching log files...</value>
-  </data>
   <data name="SearchPrevious" xml:space="preserve">
     <value>Previous match</value>
-  </data>
-  <data name="SearchNoMatches" xml:space="preserve">
-    <value>No matches found in log files.</value>
   </data>
   <data name="OperationSucceeded" xml:space="preserve">
     <value>Done.</value>
@@ -1040,8 +923,5 @@ Active processes will stop. Configuration, execution history, and application-ow
   </data>
   <data name="BackupFile" xml:space="preserve">
     <value>Configuration backup file</value>
-  </data>
-  <data name="NotificationStatusError" xml:space="preserve">
-    <value>Notifications unavailable: {0}</value>
   </data>
 </root>

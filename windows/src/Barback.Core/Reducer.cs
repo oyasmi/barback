@@ -1,6 +1,6 @@
 namespace Barback.Core;
 
-public enum Signal { Start, Stop, Restart, Force, Prepared, Stable, Tick, Cleaned, SpawnFailed, CleanupFailed, CleanupStarted, ClearFailure }
+public enum Signal { Start, Stop, Restart, Force, Prepared, Tick, Cleaned, SpawnFailed, CleanupFailed, CleanupStarted, ClearFailure }
 public enum Effect { Launch, Break, Terminate, Schedule, Finish }
 public sealed record MachineEvent(Signal Signal, Guid? RunId = null, long Generation = 0, uint? ExitCode = null, string? Error = null, int? Pid = null, EndReason? Reason = null, long? CreationTime = null, double? ObservedActive = null);
 public sealed record Transition(RuntimeState State, Effect[] Effects);

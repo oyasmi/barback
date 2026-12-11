@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
-using System.Text;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -15,14 +14,8 @@ namespace Barback.App;
 public sealed class LogView : UserControl, IDisposable
 {
     private const int ReadBytesPerCycle = 1024 * 1024, SkipThresholdBytes = 8 * 1024 * 1024;
-    /// <summary>How much of an existing file a freshly opened view shows; earlier output stays reachable through full-text search and export.</summary>
+    /// <summary>How much of an existing file a freshly opened view shows; earlier output stays reachable through export and opening the log directory.</summary>
     private const int InitialTailBytes = 256 * 1024;
-    /// <summary>One disk-search hit. <see cref="Preview"/> is the surrounding line, so results can be told apart without opening each one.</summary>
-    private sealed record SearchMatch(string File, long Offset, string Needle, (uint Volume, ulong Index) Identity, string Preview)
-    {
-        public string Location => Text.Format("SearchLocation", Path.GetFileName(File), Offset);
-        public override string ToString() => Preview + "  ·  " + Location; // what Narrator and copy see
-    }
     /// <summary>Cascadia Mono where available (Windows 11), then Consolas; CJK falls back to the UI font instead of a mismatched default.</summary>
     private static readonly FontFamily MonoFont = new("Cascadia Mono, Consolas, Microsoft YaHei UI");
     /// <summary>Remembered for the session, so every log view opens the way the user last chose.</summary>
@@ -89,8 +82,6 @@ public sealed class LogView : UserControl, IDisposable
     /// a rotated successor or the next run's file is read from its beginning so nothing new is skipped.</summary>
     private bool tailOnOpen = true;
     private (string Directory, int Encoding, string Label)? pendingSwitch;
-    private CancellationTokenSource? searching;
-    public Action? OpenSeparate { get; set; }
     public LogView(string directory, int encoding, bool isLive = true)
     {
         this.directory = directory; this.encoding = encoding; this.isLive = isLive; decoder = new(encoding);
@@ -289,8 +280,6 @@ public sealed class LogView : UserControl, IDisposable
     {
         var menu = new ContextMenu { PlacementTarget = target, Placement = PlacementMode.Bottom };
         void Item(string key, Func<Task> action) { var item = new MenuItem { Header = Text.Get(key) }; item.Click += async (_, _) => await MainWindow.RunGuardedAsync(action); menu.Items.Add(item); }
-        if (OpenSeparate is not null) Item("OpenSeparate", () => { OpenSeparate(); return Task.CompletedTask; });
-        Item("FullSearch", SearchDiskAsync); Item("CancelSearch", () => { searching?.Cancel(); return Task.CompletedTask; });
         Item("OpenData", () => { ShellIntegration.Open(directory); return Task.CompletedTask; });
         Item("ExportCurrentSegment", () => ExportAsync(allSegments: false));
         Item("ExportAllSegments", () => ExportAsync(allSegments: true));
@@ -323,122 +312,7 @@ public sealed class LogView : UserControl, IDisposable
     public void Dispose()
     {
         if (closed) return; closed = true; timer.Stop();
-        try { searching?.Cancel(); } catch (ObjectDisposedException) { }
-        searching?.Dispose(); searching = null;
         if (!loading) { current?.Dispose(); current = null; }
-    }
-
-    private async Task SearchDiskAsync()
-    {
-        if (search.Text.Length == 0 || search.Text.Length > 1024) return;
-        try { searching?.Cancel(); } catch (ObjectDisposedException) { }
-        searching?.Dispose();
-        var currentSearch = new CancellationTokenSource(); searching = currentSearch;
-        var cancellation = currentSearch.Token; var needle = search.Text; var selected = (string)stream.SelectedItem;
-        status.Text = Text.Get("SearchingDisk");
-        try
-        {
-            var matches = await Task.Run(async () =>
-            {
-                var result = new List<SearchMatch>();
-                var files = SegmentFiles(directory, selected);
-                foreach (var file in files)
-                {
-                    cancellation.ThrowIfCancellationRequested();
-                    try
-                    {
-                        using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, true);
-                        var fileIdentity = Native.FileIdentity(input.SafeFileHandle);
-                        var incremental = new IncrementalLogDecoder(encoding); var bytes = new byte[65536]; string carry = ""; long offset = 0; int n;
-                        while ((n = await input.ReadAsync(bytes, cancellation).ConfigureAwait(false)) > 0)
-                        {
-                            var block = carry + LogLineBuffer.CleanMultiline(incremental.Decode(bytes.AsSpan(0, n))); var start = 0;
-                            while ((start = block.IndexOf(needle, start, StringComparison.OrdinalIgnoreCase)) >= 0)
-                            {
-                                result.Add(new(file, offset - carry.Length + start, needle, fileIdentity, Preview(block, start, needle.Length))); start += needle.Length;
-                                if (result.Count >= 1000) return result;
-                            }
-                            offset += block.Length - carry.Length; carry = block[Math.Max(0, block.Length - needle.Length + 1)..];
-                        }
-                    }
-                    catch (FileNotFoundException) { }
-                }
-                return result;
-            }, cancellation);
-            if (closed) return;
-            UpdateStatusText(lastGapsPresent);
-            if (matches.Count == 0) { status.Text = Text.Get("SearchNoMatches"); return; }
-            var results = new ListBox { ItemsSource = matches, Margin = new(12), ItemTemplate = SearchResultTemplate() };
-            results.SetResourceReference(Control.BackgroundProperty, "SurfaceBrush"); results.SetResourceReference(Control.ForegroundProperty, "PrimaryTextBrush");
-            results.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("FullSearch"));
-            ScrollViewer.SetHorizontalScrollBarVisibility(results, ScrollBarVisibility.Disabled);
-            var windowCancellation = new CancellationTokenSource();
-            var resultsWindow = new Window
-            {
-                Title = Text.Get("FullSearch"), Width = 700, Height = 500, MinWidth = 460, MinHeight = 320,
-                Owner = Window.GetWindow(this), Content = results,
-                FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"), FontSize = 14
-            };
-            resultsWindow.SetResourceReference(Window.BackgroundProperty, "SurfaceBrush"); resultsWindow.SetResourceReference(Window.ForegroundProperty, "PrimaryTextBrush");
-            WorkbenchTheme.TrackWindow(resultsWindow);
-            resultsWindow.Closed += (_, _) => { windowCancellation.Cancel(); windowCancellation.Dispose(); };
-            results.MouseDoubleClick += async (_, _) => { if (results.SelectedItem is SearchMatch match) await OpenMatchAsync(match, resultsWindow, windowCancellation.Token); };
-            results.KeyDown += async (_, e) => { if (e.Key == Key.Enter && results.SelectedItem is SearchMatch match) { e.Handled = true; await OpenMatchAsync(match, resultsWindow, windowCancellation.Token); } };
-            resultsWindow.Show();
-        }
-        catch (OperationCanceledException) { if (!closed) UpdateStatusText(lastGapsPresent); }
-    }
-    /// <summary>The matched line, cut to a readable window around the hit and cleaned of terminal escapes.</summary>
-    private static string Preview(string block, int at, int length)
-    {
-        int lineStart = block.LastIndexOf('\n', Math.Max(0, at - 1)) + 1, lineEnd = block.IndexOf('\n', at + length);
-        if (lineEnd < 0) lineEnd = block.Length;
-        int from = Math.Max(lineStart, at - 60), to = Math.Min(lineEnd, at + length + 140);
-        var preview = LogLineBuffer.Clean(block[from..to]).Trim();
-        return (from > lineStart ? "…" : "") + preview + (to < lineEnd ? "…" : "");
-    }
-    private static DataTemplate SearchResultTemplate()
-    {
-        var panel = new FrameworkElementFactory(typeof(StackPanel)); panel.SetValue(MarginProperty, new Thickness(4, 6, 4, 6));
-        var line = new FrameworkElementFactory(typeof(TextBlock)); line.SetBinding(TextBlock.TextProperty, new Binding(nameof(SearchMatch.Preview)));
-        line.SetValue(TextBlock.FontFamilyProperty, MonoFont); line.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
-        var location = new FrameworkElementFactory(typeof(TextBlock)); location.SetBinding(TextBlock.TextProperty, new Binding(nameof(SearchMatch.Location)));
-        location.SetResourceReference(StyleProperty, "Caption"); location.SetValue(MarginProperty, new Thickness(0, 3, 0, 0));
-        panel.AppendChild(line); panel.AppendChild(location);
-        return new DataTemplate { VisualTree = panel };
-    }
-    private async Task OpenMatchAsync(SearchMatch match, Window owner, CancellationToken cancellation)
-    {
-        try
-        {
-            long first = Math.Max(0, match.Offset - 4096), last = match.Offset + match.Needle.Length + 4096;
-            var context = await Task.Run(async () =>
-            {
-                using var input = new FileStream(match.File, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 65536, true);
-                if (Native.FileIdentity(input.SafeFileHandle) != match.Identity) throw new IOException(Text.Get("SearchChanged"));
-                var decoding = new IncrementalLogDecoder(encoding); var bytes = new byte[65536]; var text = new StringBuilder(); long offset = 0; int count;
-                while (offset < last && (count = await input.ReadAsync(bytes, cancellation).ConfigureAwait(false)) > 0)
-                {
-                    var block = LogLineBuffer.CleanMultiline(decoding.Decode(bytes.AsSpan(0, count)));
-                    int from = (int)Math.Clamp(first - offset, 0, block.Length), to = (int)Math.Clamp(last - offset, 0, block.Length);
-                    if (to > from) text.Append(block.AsSpan(from, to - from));
-                    offset += block.Length;
-                }
-                return text.ToString();
-            }, cancellation);
-            if (closed || !owner.IsVisible) return;
-            int at = (int)(match.Offset - first);
-            if (at + match.Needle.Length > context.Length || !context.AsSpan(at, match.Needle.Length).Equals(match.Needle.AsSpan(), StringComparison.OrdinalIgnoreCase)) throw new IOException(Text.Get("SearchChanged"));
-            var view = new TextBox { Text = context, IsReadOnly = true, AcceptsReturn = true, Margin = new(12), FontFamily = MonoFont, HorizontalScrollBarVisibility = ScrollBarVisibility.Auto, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
-            view.SetResourceReference(Control.BackgroundProperty, "LogSurfaceBrush"); view.SetResourceReference(Control.ForegroundProperty, "PrimaryTextBrush");
-            var window = new Window { Title = Path.GetFileName(match.File), Owner = owner, Width = 800, Height = 500, MinWidth = 480, MinHeight = 320, Content = view, FontFamily = new FontFamily("Segoe UI Variable Text, Segoe UI"), FontSize = 14 };
-            window.SetResourceReference(Window.BackgroundProperty, "SurfaceBrush"); window.SetResourceReference(Window.ForegroundProperty, "PrimaryTextBrush");
-            WorkbenchTheme.TrackWindow(window);
-            window.Loaded += (_, _) => { view.Select(at, match.Needle.Length); view.ScrollToLine(view.GetLineIndexFromCharacterIndex(at)); view.Focus(); };
-            window.Show();
-        }
-        catch (OperationCanceledException) { }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { if (!closed && owner.IsVisible) Dialog.Notify(ex.Message, DialogTone.Info, owner); }
     }
     private bool lastGapsPresent;
     private void UpdateStatusText(bool gaps)

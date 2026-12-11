@@ -166,7 +166,6 @@ internal sealed class FakeHost(MemoryStore store) : IProcessHost
     public bool FailActivate;
     public long? LastRunOutputLimit;
     public bool Alive;
-    public Exception? LaunchBlocked;
 
     public async Task<IProcessRun> PrepareAsync(Guid id, LaunchSpec launch, string path, Action<long> loss, long? limit, CancellationToken token)
     {
@@ -176,11 +175,6 @@ internal sealed class FakeHost(MemoryStore store) : IProcessHost
         created.Enqueue(run);
         if (Hold is not null) await Hold.Task.WaitAsync(token);
         return run;
-    }
-
-    public void EnsureCanLaunch()
-    {
-        if (LaunchBlocked is not null) throw LaunchBlocked;
     }
 
     public bool IsSameProcessAlive(int pid, long time) => Alive;

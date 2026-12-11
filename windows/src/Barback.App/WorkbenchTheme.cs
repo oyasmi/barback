@@ -130,44 +130,43 @@ public static class WorkbenchTheme
         if (application.ThemeMode != mode) { application.ThemeMode = mode; anyChanged = true; }
 #pragma warning restore WPF0001
 
-        // Barback Palette v2 (docs/appearance-theme-spec.md §6.1) — WCAG 2.1 AA verified,
-        // dark surfaces strictly follow Elevation = Lighter (Log < Shell < Surface < Detail < Hover/Elevated).
+        // Barback semantic palette — WCAG 2.1 AA verified; dark surfaces follow Elevation = Lighter (Log < Shell < Surface < Detail < Hover).
         var names = new[]
         {
-            "ShellBrush", "SurfaceBrush", "DetailBrush", "ElevatedBrush", "HoverBrush", "LogSurfaceBrush",
-            "PrimaryTextBrush", "SecondaryTextBrush", "TertiaryTextBrush",
+            "ShellBrush", "SurfaceBrush", "DetailBrush", "HoverBrush", "LogSurfaceBrush",
+            "PrimaryTextBrush", "SecondaryTextBrush",
             "LineBrush", "SubtleBorderBrush",
             "AccentBrush", "AccentHoverBrush", "AccentForegroundBrush",
-            "SelectedBrush", "SelectedForegroundBrush", "SelectedSecondaryBrush",
-            "SuccessBrush", "SuccessSoftBrush", "ExecutingBrush",
+            "SelectedBrush", "SelectedForegroundBrush",
+            "SuccessBrush", "ExecutingBrush",
             "WarningBrush", "NoticeBrush", "WarningBorderBrush",
-            "DangerBrush", "DangerHoverBrush", "DangerFillBrush", "DangerFillHoverBrush", "DangerForegroundBrush",
+            "DangerBrush", "DangerFillBrush", "DangerFillHoverBrush", "DangerForegroundBrush",
             "ErrorSurfaceBrush", "DangerBorderBrush"
         };
 
         var light = new[]
         {
-            "#F3F4F6", "#FFFFFF", "#F8F9FB", "#FFFFFF", "#EEF1F6", "#FAFBFD",
-            "#1C1F24", "#575E6B", "#69707E",
+            "#F3F4F6", "#FFFFFF", "#F8F9FB", "#EEF1F6", "#FAFBFD",
+            "#1C1F24", "#575E6B",
             "#E5E8EE", "#D9DEE7",
             "#0B66C3", "#0954A5", "#FFFFFF",
-            "#E8F2FC", "#1C1F24", "#575E6B",
-            "#157347", "#ECFDF3", "#0B66C3",
+            "#E8F2FC", "#1C1F24",
+            "#157347", "#0B66C3",
             "#9A5B04", "#FEF7E6", "#F5D693",
-            "#C22E2A", "#A62420", "#C22E2A", "#A62420", "#FFFFFF",
+            "#C22E2A", "#C22E2A", "#A62420", "#FFFFFF",
             "#FDF2F2", "#F3C2C0"
         };
 
         var night = new[]
         {
-            "#18191D", "#1F2127", "#252830", "#2B2E37", "#2B2E37", "#16181D",
-            "#ECEEF2", "#A4ABB8", "#868E9E",
+            "#18191D", "#1F2127", "#252830", "#2B2E37", "#16181D",
+            "#ECEEF2", "#A4ABB8",
             "#2E313B", "#383C48",
             "#5EB0FF", "#78BEFF", "#0E1722",
-            "#21364D", "#ECEEF2", "#C5CCD9",
-            "#4ADE97", "#183026", "#60B5FF",
+            "#21364D", "#ECEEF2",
+            "#4ADE97", "#60B5FF",
             "#F5BA54", "#33291A", "#5E4826",
-            "#FF7B78", "#FF9693", "#C43632", "#D2413D", "#FFFFFF",
+            "#FF7B78", "#C43632", "#D2413D", "#FFFFFF",
             "#382124", "#66363B"
         };
 
@@ -179,9 +178,9 @@ public static class WorkbenchTheme
                 color = names[i] switch
                 {
                     "AccentBrush" or "AccentHoverBrush" or "SelectedBrush" or "ExecutingBrush" => SystemColors.HighlightColor,
-                    "AccentForegroundBrush" or "SelectedForegroundBrush" or "SelectedSecondaryBrush" or "DangerForegroundBrush" => SystemColors.HighlightTextColor,
-                    "DangerBrush" or "DangerHoverBrush" or "DangerFillBrush" or "DangerFillHoverBrush" or "DangerBorderBrush" => SystemColors.HotTrackColor,
-                    "PrimaryTextBrush" or "SecondaryTextBrush" or "TertiaryTextBrush" or "LineBrush" or "SubtleBorderBrush" or "SuccessBrush" or "WarningBrush" or "WarningBorderBrush" => SystemColors.WindowTextColor,
+                    "AccentForegroundBrush" or "SelectedForegroundBrush" or "DangerForegroundBrush" => SystemColors.HighlightTextColor,
+                    "DangerBrush" or "DangerFillBrush" or "DangerFillHoverBrush" or "DangerBorderBrush" => SystemColors.HotTrackColor,
+                    "PrimaryTextBrush" or "SecondaryTextBrush" or "LineBrush" or "SubtleBorderBrush" or "SuccessBrush" or "WarningBrush" or "WarningBorderBrush" => SystemColors.WindowTextColor,
                     _ => SystemColors.WindowColor
                 };
             }

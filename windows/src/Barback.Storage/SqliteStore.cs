@@ -95,12 +95,12 @@ public sealed class SqliteStore : IStore
     {
         Launch = c.Launch with
         {
-            Environment = c.Launch.Environment.Select(e => ApplicationEnvironment.Encode(e, secrets)).ToArray()
+            Environment = c.Launch.Environment.Select(e => SecretEnvironment.Encode(e, secrets)).ToArray()
         }
     };
     private ProgramConfig Decode(ProgramConfig c)
     {
-        var decoded = c with { Launch = c.Launch with { Environment = c.Launch.Environment.Select(e => ApplicationEnvironment.Decode(e, secrets)).ToArray() } };
+        var decoded = c with { Launch = c.Launch with { Environment = c.Launch.Environment.Select(e => SecretEnvironment.Decode(e, secrets)).ToArray() } };
         return decoded.Launch.Environment.Any(e => e.NeedsInput) ? decoded with { Enabled = false } : decoded;
     }
     public Task<IReadOnlyList<ProgramConfig>> LoadProgramsAsync() => Locked<IReadOnlyList<ProgramConfig>>(async () =>
@@ -168,10 +168,8 @@ public sealed class SqliteStore : IStore
     }
     public Task BeginRunAsync(RunRecord r) => Locked(async () =>
     {
-        using var tx = db.BeginTransaction();
         using var cmd = Command("INSERT INTO runs(id,program_id,generation,config_version,started,outcome,log_directory) VALUES($id,$p,$g,$v,$s,$o,$l)", ("$id", r.Id.ToString()), ("$p", r.ProgramId.ToString()), ("$g", r.Generation), ("$v", r.ConfigVersion), ("$s", r.Started.ToString("O")), ("$o", (int)Phase.Starting), ("$l", r.LogDirectory));
-        cmd.Transaction = tx; await cmd.ExecuteNonQueryAsync().ConfigureAwait(false);
-        cmd.CommandText = "UPDATE programs SET total_runs=total_runs+1 WHERE id=$p"; await cmd.ExecuteNonQueryAsync().ConfigureAwait(false); tx.Commit(); RunsChanged();
+        await cmd.ExecuteNonQueryAsync().ConfigureAwait(false); RunsChanged();
     });
     public Task IdentifyRunAsync(Guid id, int pid, long time) => Locked(async () => { using var cmd = Command("UPDATE runs SET pid=$pid,creation_time=$time,outcome=$o WHERE id=$id AND ended IS NULL", ("$pid", pid), ("$time", time), ("$o", (int)Phase.Running), ("$id", id.ToString())); await cmd.ExecuteNonQueryAsync().ConfigureAwait(false); RunsChanged(); });
     public Task EndRunAsync(Guid id, Phase outcome, EndReason reason, uint? code) => Locked(async () =>
@@ -248,7 +246,7 @@ public sealed class SqliteStore : IStore
     public async Task ExportPortableAsync(string path)
     {
         var configs = await LoadProgramsAsync().ConfigureAwait(false);
-        var safe = configs.Select(c => c with { Enabled = false, Policy = c.Policy with { Autostart = false }, Launch = c.Launch with { Environment = c.Launch.Environment.Select(e => e.Sensitive ? e with { Value = null, NeedsInput = true } : e).ToArray() } });
+        var safe = configs.Select(c => c with { Enabled = false, Policy = c.Policy with { Autostart = false }, Launch = c.Launch with { Environment = c.Launch.Environment.Select(e => e.Sensitive && !e.Remove ? e with { Value = null, NeedsInput = true } : e).ToArray() } });
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(new { schemaVersion = SchemaVersion, sourcePlatform = "windows", programs = safe }, new JsonSerializerOptions { WriteIndented = true })).ConfigureAwait(false);
     }
     public Task<string?> GetSettingAsync(string key) => Locked(async () => { using var cmd = Command("SELECT value FROM settings WHERE key=$key", ("$key", key)); return (string?)await cmd.ExecuteScalarAsync().ConfigureAwait(false); });

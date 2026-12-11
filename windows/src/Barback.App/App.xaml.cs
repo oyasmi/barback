@@ -39,11 +39,8 @@ public partial class App : Application
             using var identity = WindowsIdentity.GetCurrent();
             if (new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)) { MessageBox.Show("Barback must run as a standard user. Close it and launch without administrator privileges.", "Barback"); Shutdown(1); return; }
             shell = new(); shell.Log = log;
-            Guid? notificationProgram = null;
-            instance = new(shell.Packaged, () => Dispatcher.BeginInvoke(() => OpenMain()));
+            instance = new(() => Dispatcher.BeginInvoke(() => OpenMain()));
             if (!instance.IsOwner) { if (!await instance.ActivateExistingAsync()) MessageBox.Show("Barback is already running in another session or cannot be reached.", "Barback"); Shutdown(); return; }
-            // Keep notification failures outside supervision initialization.
-            shell.RegisterNotifications(id => Dispatcher.BeginInvoke(() => { notificationProgram = id; if (MainWindow is MainWindow main) { OpenMain(); main.SelectProgram(id); } }));
             Directory.CreateDirectory(shell.Root);
             var sid = identity.User!;
             var acl = new System.Security.AccessControl.DirectorySecurity(); acl.SetAccessRuleProtection(true, false);
@@ -78,7 +75,6 @@ public partial class App : Application
             var quota = new LogQuota(1024L * 1024 * 1024, await Task.Run(() => MeasureOutput(logRoot)));
             store.LogQuota = quota;
             var host = new WindowsProcessHost(Path.Combine(AppContext.BaseDirectory, "Barback.ConsoleHost.exe"), quota);
-            host.SetApplicationEnvironment(await ApplicationEnvironment.LoadAsync(store, new DpapiProtector()));
             supervisor = new(store, host, new WindowsClock(), Path.Combine(shell.Root, "logs"));
             var current = supervisor;
             supervisor.Attention += e => shell.Notify(e, e.ProgramId is Guid program ? current.Snapshot.FirstOrDefault(s => s.Config.Id == program)?.Config.Name : null);
@@ -93,14 +89,13 @@ public partial class App : Application
             quota.Pressure += supervisor.RequestMaintenance;
             var main = new MainWindow(supervisor, store, shell, host); MainWindow = main;
             tray = new TrayAdapter(main, supervisor, () => ExitAsync());
+            shell.NotificationSender = tray.ShowNotification;
             await supervisor.InitializeAsync();
-            log.Info("app", $"Started: version {typeof(App).Assembly.GetName().Version}, {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}, packaged={shell.Packaged}, programs={supervisor.Snapshot.Count}");
+            log.Info("app", $"Started: version {typeof(App).Assembly.GetName().Version}, {System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture}, programs={supervisor.Snapshot.Count}");
             SessionEnding += (_, _) => StopForSessionEnd();
             SystemEvents.PowerModeChanged += OnPowerModeChanged;
             var startup = e.Args.Any(a => a.Equals("--startup", StringComparison.OrdinalIgnoreCase));
-            try { startup |= Microsoft.Windows.AppLifecycle.AppInstance.GetCurrent().GetActivatedEventArgs().Kind == Microsoft.Windows.AppLifecycle.ExtendedActivationKind.StartupTask; }
-            catch { /* Failure to query optional Shell activation does not affect supervision. */ }
-            if (!startup || notificationProgram is not null || pendingActivation) { OpenMain(); main.SelectProgram(notificationProgram); }
+            if (!startup || pendingActivation) { OpenMain(); }
             else Native.SetEfficiencyMode(true); // silent tray startup runs in Windows Efficiency Mode until opened
         }
         catch (Exception ex)
@@ -161,16 +156,6 @@ public partial class App : Application
     {
         if (exiting || supervisor is null) return;
         if (MainWindow is MainWindow workbench && !await workbench.RequestLeaveEditorAsync()) return;
-        foreach (var window in Windows.OfType<Window>().Where(w => w is EditorWindow or EnvironmentWindow).ToArray())
-        {
-            bool closed = window switch
-            {
-                EditorWindow editor => await editor.RequestCloseAsync(),
-                EnvironmentWindow env => await env.RequestCloseAsync(),
-                _ => true
-            };
-            if (!closed) return;
-        }
         var active = supervisor.Snapshot.Where(s => s.Runtime.Active).ToArray();
         if (active.Length > 0)
         {

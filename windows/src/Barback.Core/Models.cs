@@ -12,7 +12,6 @@ public sealed record LaunchSpec
     public ExecutionMode Mode { get; init; }
     public string Executable { get; init; } = "";
     public string[] Arguments { get; init; } = [];
-    public string? RawArguments { get; init; }
     public string ScriptPath { get; init; } = "";
     public string ScriptText { get; init; } = "";
     public string WorkingDirectory { get; init; } = "";
@@ -101,8 +100,6 @@ public interface IProcessHost
 {
     Task<IProcessRun> PrepareAsync(Guid runId, LaunchSpec launch, string logDirectory, Action<long> logLoss, long? runOutputLimit, CancellationToken cancellationToken);
     bool IsSameProcessAlive(int pid, long creationTime);
-    /// <summary>Throws when launches cannot succeed for a reason the user can fix, so a manual start fails fast with a typed error.</summary>
-    void EnsureCanLaunch() { }
 }
 public interface IStore : IAsyncDisposable
 {

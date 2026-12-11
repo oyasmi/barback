@@ -27,6 +27,7 @@ jobs:
           name: windows-test-evidence
           path: windows/TestResults/**
   package:
+    needs: build-test
     strategy:
       matrix:
         architecture: [x64, arm64]
@@ -40,14 +41,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           global-json-file: windows/global.json
-      - run: ./scripts/package.ps1 -Architecture ${{ matrix.architecture }}
       - run: ./scripts/package-portable.ps1 -Architecture ${{ matrix.architecture }}
-      - run: ./scripts/package-portable.ps1 -Architecture ${{ matrix.architecture }} -FrameworkDependent
-      - uses: actions/upload-artifact@v4
-        with:
-          name: unsigned-msix-${{ matrix.architecture }}
-          path: windows/dist/*.msix*
       - uses: actions/upload-artifact@v4
         with:
           name: portable-${{ matrix.architecture }}
-          path: windows/dist/*-portable*.zip
+          path: windows/dist/*-portable*.zip*

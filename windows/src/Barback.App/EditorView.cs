@@ -19,7 +19,7 @@ public sealed class EditorView : UserControl, IDisposable
     private readonly StackPanel secrets = new();
     private readonly List<(Grid Row, TextBox Key, PasswordBox Value, CheckBox Remove)> secretRows = [];
     private readonly HashSet<PasswordBox> unresolvedSecrets = [];
-    private readonly CheckBox enabled = new(), autostart = new(), rawMode = new();
+    private readonly CheckBox enabled = new(), autostart = new();
     private readonly Border feedbackBanner = new() { Margin = new(24, 0, 24, 10), Padding = new(12, 8, 12, 8), CornerRadius = new(6), BorderThickness = new(1), Visibility = Visibility.Collapsed };
     private readonly TextBlock feedback = new() { TextWrapping = TextWrapping.Wrap };
     private readonly Button saveButton, restartButton, stopButton;
@@ -63,7 +63,7 @@ public sealed class EditorView : UserControl, IDisposable
         section.Children.Add(new TextBlock { Text = Text.Get("Secrets"), Margin = new(0, 0, 0, 8) }); section.Children.Add(secrets);
         foreach (var entry in config.Launch.Environment.Where(e => e.Sensitive)) AddSecret(entry.Key, entry.Value ?? "", entry.Remove, entry.NeedsInput);
         section.Children.Add(MakeButton("AddSecret", () => { AddSecret("", "", false); UpdateDirty(); return Task.CompletedTask; }));
-        section = NewSection("AdvancedLaunch", Text.Option(config.Launch.Mode)); Add("Priority", config.Priority.ToString()); rawMode.Content = Text.Get("Raw"); rawMode.IsChecked = config.Launch.RawArguments is not null; section.Children.Add(rawMode); Add("Raw", config.Launch.RawArguments ?? "", true);
+        section = NewSection("AdvancedLaunch", Text.Option(config.Launch.Mode)); Add("Priority", config.Priority.ToString());
         section = NewSection("RetrySettings", config.Kind == ProgramKind.Service ? Text.Format("RetrySummary", config.Policy.StartSeconds, config.Policy.StartRetries) : Text.Format("TimeoutSummary", config.Policy.TimeoutSeconds));
         if (config.Kind == ProgramKind.Service) { Add("StartSeconds", config.Policy.StartSeconds.ToString()); Add("Retries", config.Policy.StartRetries.ToString()); Add("BackoffBase", config.Policy.BackoffBaseSeconds.ToString()); Add("BackoffMax", config.Policy.BackoffMaxSeconds.ToString()); Add("StormLimit", config.Policy.StormLimit.ToString()); Add("StormWindow", config.Policy.StormWindowSeconds.ToString()); }
         else Add("Timeout", config.Policy.TimeoutSeconds.ToString());
@@ -72,7 +72,7 @@ public sealed class EditorView : UserControl, IDisposable
         section = NewSection("LogSettings", Text.Format("LogSummary", config.Launch.EncodingCodePage, config.Launch.LogSegmentBytes / 1048576d, config.Launch.LogSegments)); Add("Encoding", config.Launch.EncodingCodePage.ToString()); Add("LogBytes", (config.Launch.LogSegmentBytes / 1048576d).ToString()); Add("LogSegments", config.Launch.LogSegments.ToString());
         section = NewSection("Notes", config.Notes.Length == 0 ? Text.Get("Optional") : config.Notes); Add("Notes", config.Notes, true);
         if (config.Launch.Environment.Any(e => e.NeedsInput)) SetFeedback(Text.Get("SecretsNeedInput"), isError: true);
-        options["Mode"].SelectionChanged += (_, _) => UpdateMode(); rawMode.Click += (_, _) => UpdateMode();
+        options["Mode"].SelectionChanged += (_, _) => UpdateMode();
         body.AddHandler(TextBoxBase.TextChangedEvent, new TextChangedEventHandler((_, _) => UpdateDirty()));
         body.AddHandler(PasswordBox.PasswordChangedEvent, new RoutedEventHandler((_, _) => UpdateDirty()));
         body.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler((_, _) => UpdateDirty()));
@@ -155,8 +155,7 @@ public sealed class EditorView : UserControl, IDisposable
         Show("Executable", mode != ExecutionMode.Cmd); Show("BrowseExecutable", mode != ExecutionMode.Cmd);
         Show("ScriptPath", mode == ExecutionMode.PowerShellFile); Show("BrowseScript", mode == ExecutionMode.PowerShellFile);
         Show("ScriptText", mode is ExecutionMode.PowerShellText or ExecutionMode.Cmd);
-        Show("Arguments", mode == ExecutionMode.PowerShellFile || mode == ExecutionMode.Direct && rawMode.IsChecked != true);
-        rawMode.Visibility = mode == ExecutionMode.Direct ? Visibility.Visible : Visibility.Collapsed; Show("Raw", mode == ExecutionMode.Direct && rawMode.IsChecked == true);
+        Show("Arguments", mode is ExecutionMode.PowerShellFile or ExecutionMode.Direct);
     }
     /// <summary>Hashes the draft state without retaining plaintext JSON copies of secrets on the managed heap.</summary>
     private string DraftFingerprint()
@@ -167,7 +166,6 @@ public sealed class EditorView : UserControl, IDisposable
         foreach (var kv in options) { Feed(kv.Key); Feed(kv.Value.SelectedValue?.ToString() ?? ""); }
         Feed(enabled.IsChecked == true ? "1" : "0");
         Feed(autostart.IsChecked == true ? "1" : "0");
-        Feed(rawMode.IsChecked == true ? "1" : "0");
         foreach (var r in secretRows)
         {
             Feed(r.Key.Text); Feed(r.Value.Password);
@@ -216,7 +214,7 @@ public sealed class EditorView : UserControl, IDisposable
         return saved with
         {
             Name = Get("Name"), Priority = Integer("Priority"), Group = Get("Group"), Notes = Get("Notes"), Enabled = enabled.IsChecked == true,
-            Launch = saved.Launch with { Mode = mode, Executable = Get("Executable"), Arguments = mode is ExecutionMode.PowerShellText or ExecutionMode.Cmd || mode == ExecutionMode.Direct && rawMode.IsChecked == true ? [] : ArgumentLines(Get("Arguments")), RawArguments = mode == ExecutionMode.Direct && rawMode.IsChecked == true ? Get("Raw") : null, ScriptPath = Get("ScriptPath"), ScriptText = Get("ScriptText"), WorkingDirectory = Get("WorkingDirectory"), Environment = all, StopMode = (StopMode)options["StopMode"].SelectedValue, StopWaitSeconds = Number("StopWait"), EncodingCodePage = Integer("Encoding"), LogSegmentBytes = (long)Math.Round(logBytesRaw), LogSegments = Integer("LogSegments") },
+            Launch = saved.Launch with { Mode = mode, Executable = Get("Executable"), Arguments = mode is ExecutionMode.PowerShellText or ExecutionMode.Cmd ? [] : ArgumentLines(Get("Arguments")), ScriptPath = Get("ScriptPath"), ScriptText = Get("ScriptText"), WorkingDirectory = Get("WorkingDirectory"), Environment = all, StopMode = (StopMode)options["StopMode"].SelectedValue, StopWaitSeconds = Number("StopWait"), EncodingCodePage = Integer("Encoding"), LogSegmentBytes = (long)Math.Round(logBytesRaw), LogSegments = Integer("LogSegments") },
             Policy = policy
         };
     }

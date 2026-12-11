@@ -1,4 +1,3 @@
-using System.Security.Cryptography;
 using System.Text.Json;
 using Barback.Core;
 namespace Barback.Storage;
@@ -24,17 +23,10 @@ public static class ConfigurationBackupReader
         foreach (var item in programs.EnumerateArray())
         {
             var config = item.Deserialize<ProgramConfig>() ?? throw new InvalidDataException("Unsupported configuration backup.");
-            EnvironmentEntry Decode(EnvironmentEntry entry)
-            {
-                if (!entry.Sensitive || entry.Remove) return entry;
-                if (!encrypted || entry.NeedsInput) return entry with { Value = null, NeedsInput = true };
-                try { return entry with { Value = protector.Unprotect(entry.Value ?? "") }; }
-                catch (Exception ex) when (ex is InvalidOperationException or CryptographicException or FormatException) { return entry with { Value = null, NeedsInput = true }; }
-            }
             var restored = config with
             {
                 Id = Guid.NewGuid(), Version = 0, Enabled = false, Policy = config.Policy with { Autostart = false },
-                Launch = config.Launch with { Environment = config.Launch.Environment.Select(Decode).ToArray() }
+                Launch = config.Launch with { Environment = config.Launch.Environment.Select(e => SecretEnvironment.Decode(e, protector, encrypted)).ToArray() }
             };
             var errors = ConfigurationValidator.Validate(restored, false);
             if (errors.Count > 0) throw new InvalidDataException(string.Join("\n", errors.Select(e => e.Message)));

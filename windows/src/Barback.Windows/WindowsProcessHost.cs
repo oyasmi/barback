@@ -7,8 +7,6 @@ namespace Barback.Windows;
 public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQuota = null) : IProcessHost
 {
     private volatile Dictionary<string, string> baseline = Native.UserEnvironment();
-    private volatile EnvironmentEntry[] applicationEnvironment = [];
-    public void SetApplicationEnvironment(EnvironmentEntry[] entries) => applicationEnvironment = entries;
     public void RefreshEnvironment() => baseline = Native.UserEnvironment();
     /// <summary>Whole-boot tolerance for coarse clocks; a process created before this window cannot survive a reboot.</summary>
     private const long BootToleranceTicks = 60L * 10_000_000;
@@ -39,13 +37,8 @@ public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQ
         environment["DOTNET_EnableDiagnostics"] = "0"; // avoid an extra CLR EventPipe thread & pipe per managed service
         return environment;
     }
-    public void EnsureCanLaunch()
-    {
-        if (applicationEnvironment.Any(e => e.NeedsInput)) throw new ApplicationEnvironmentNeedsInputException();
-    }
     public async Task<IProcessRun> PrepareAsync(Guid runId, LaunchSpec launch, string logDirectory, Action<long> logLoss, long? runOutputLimit, CancellationToken token)
     {
-        EnsureCanLaunch();
         LogQuota? runQuota = runOutputLimit is long limit ? new LogQuota(limit) : null;
         var job = Native.NewJob(); var collectors = new List<LogCollector>(); KernelHandle? process = null, thread = null, target = null; NamedPipeServerStream? pipe = null;
         (FileStream? Read, Microsoft.Win32.SafeHandles.SafeFileHandle? Write) stdout = default, stderr = default;
@@ -57,7 +50,7 @@ public sealed class WindowsProcessHost(string consoleHostPath, LogQuota? globalQ
             var (errorRead, errorWrite) = Native.OutputPipe(); stderr = (errorRead, errorWrite); input = Native.NullInput();
             collectors.Add(new(outputRead, Path.Combine(logDirectory, "stdout.log"), launch.LogSegmentBytes, launch.LogSegments, logLoss, globalQuota, runQuota));
             collectors.Add(new(errorRead, Path.Combine(logDirectory, "stderr.log"), launch.LogSegmentBytes, launch.LogSegments, logLoss, globalQuota, runQuota));
-            var env = EnvironmentDraft.Merge(baseline, applicationEnvironment, launch.Environment);
+            var env = EnvironmentDraft.Merge(baseline, launch.Environment);
             if (launch.StopMode == StopMode.TerminateJob)
             {
                 var (exe, command) = WindowsCommandLine.Build(launch, Environment.SystemDirectory);

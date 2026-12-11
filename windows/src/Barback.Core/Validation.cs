@@ -16,8 +16,7 @@ public static class ConfigurationValidator
         Check(!c.Name.Contains('\0') && !c.Group.Contains('\0') && !c.Notes.Contains('\0'), "Name", "NUL is not allowed.");
         var l = c.Launch; var p = c.Policy;
         Check(l.Arguments.All(x => !x.Contains('\0')), "Arguments", "NUL is not allowed.");
-        Check(l.RawArguments is null || l.Arguments.Length == 0, "Arguments", "Choose arguments or raw arguments.");
-        Check(l.RawArguments?.Contains('\0') != true && !l.ScriptText.Contains('\0'), "Arguments", "NUL is not allowed.");
+        Check(!l.ScriptText.Contains('\0'), "Arguments", "NUL is not allowed.");
         Check(double.IsFinite(l.StopWaitSeconds) && l.StopWaitSeconds >= 0 && l.StopWaitSeconds <= 300, "StopWaitSeconds", "Use 0–300 seconds.");
         Check(double.IsFinite(p.StartSeconds) && p.StartSeconds >= 0 && p.StartSeconds <= 3600, "StartSeconds", "Use 0–3600 seconds.");
         Check(p.StartRetries is >= 0 and <= 100, "StartRetries", "Use 0–100 retries.");
@@ -103,7 +102,7 @@ public static class WindowsCommandLine
             ExecutionMode.Cmd => "/d /s /c \"" + s.ScriptText + "\"",
             ExecutionMode.PowerShellText => "-NoLogo -NoProfile -NonInteractive -EncodedCommand " + Convert.ToBase64String(Encoding.Unicode.GetBytes(s.ScriptText)),
             ExecutionMode.PowerShellFile => "-NoLogo -NoProfile -NonInteractive -File " + Quote(s.ScriptPath) + " " + string.Join(" ", s.Arguments.Select(Quote)),
-            _ => s.RawArguments ?? string.Join(" ", s.Arguments.Select(Quote))
+            _ => string.Join(" ", s.Arguments.Select(Quote))
         };
         var command = Quote(exe) + " " + args;
         if (command.Length >= 32767 || command.Contains('\0')) throw new ArgumentException("Command line exceeds Windows limits.");

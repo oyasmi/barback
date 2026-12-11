@@ -29,7 +29,7 @@
           </StackPanel>
         </Grid>
         <Border x:Name="MessagePanel" Grid.Row="1" Margin="24,0,24,12" Padding="12" CornerRadius="6" Background="{DynamicResource ErrorSurfaceBrush}" BorderBrush="{DynamicResource DangerBorderBrush}" BorderThickness="1" Visibility="Collapsed">
-          <DockPanel><Button DockPanel.Dock="Right" Content="&#xE711;" Style="{StaticResource IconButton}" FontSize="12" VerticalAlignment="Top" Click="DismissMessage" AutomationProperties.Name="{local:Loc Dismiss}" ToolTip="{local:Loc Dismiss}"/><Button x:Name="MessageAction" DockPanel.Dock="Right" Content="{local:Loc EditEnvironment}" Style="{StaticResource QuietButton}" Margin="0,0,8,0" Visibility="Collapsed" Click="OpenEnvironmentFromMessage"/><TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}" AutomationProperties.LiveSetting="Polite"/></DockPanel>
+          <DockPanel><Button DockPanel.Dock="Right" Content="&#xE711;" Style="{StaticResource IconButton}" FontSize="12" VerticalAlignment="Top" Click="DismissMessage" AutomationProperties.Name="{local:Loc Dismiss}" ToolTip="{local:Loc Dismiss}"/><TextBlock x:Name="Message" TextWrapping="Wrap" Foreground="{DynamicResource DangerBrush}" AutomationProperties.LiveSetting="Polite"/></DockPanel>
         </Border>
         <Grid Grid.Row="2">
           <Grid x:Name="Workbench" Background="{DynamicResource SurfaceBrush}">
@@ -63,7 +63,7 @@
                 <TextBlock Style="{StaticResource Symbol}" Focusable="False" IsHitTestVisible="False" Text="&#xE8A5;" FontSize="32" Foreground="{DynamicResource SecondaryTextBrush}" HorizontalAlignment="Center" Margin="0,0,0,16"/>
                 <TextBlock x:Name="EmptyHeading" Text="{local:Loc EmptyHeading}" FontSize="20" TextAlignment="Center"/>
                 <TextBlock x:Name="EmptyDescription" Text="{local:Loc EmptyDescription}" Style="{StaticResource Caption}" TextAlignment="Center" Margin="0,10,0,18" MaxWidth="340"/>
-                <WrapPanel HorizontalAlignment="Center"><Button x:Name="EmptyAdd" Content="{local:Loc AddProgram}" Style="{StaticResource AccentButton}" Click="AddClick"/><Button x:Name="EmptyImport" Content="{local:Loc Import}" Style="{StaticResource QuietButton}" Margin="8,0,0,0" Click="ImportClick"/><Button x:Name="ClearFilter" Content="{local:Loc ClearFilter}" Style="{StaticResource QuietButton}" Click="ClearFilterClick" Visibility="Collapsed"/></WrapPanel>
+                <WrapPanel HorizontalAlignment="Center"><Button x:Name="EmptyAdd" Content="{local:Loc AddProgram}" Style="{StaticResource AccentButton}" Click="AddClick"/><Button x:Name="ClearFilter" Content="{local:Loc ClearFilter}" Style="{StaticResource QuietButton}" Click="ClearFilterClick" Visibility="Collapsed"/></WrapPanel>
               </StackPanel>
             </Grid>
             <GridSplitter x:Name="WorkbenchDivider" Grid.Column="1" Style="{StaticResource WorkbenchSplitter}" AutomationProperties.Name="{local:Loc ResizeDetail}" ToolTip="{local:Loc ResizeDetail}" DragCompleted="DividerDragCompleted" KeyUp="DividerKeyUp"/>

@@ -75,14 +75,11 @@ public class ValidationTests
     }
 
     [Fact]
-    public void ArgumentsAndRawArgumentsAreMutuallyExclusiveAndNulFree()
+    public void ArgumentsAndScriptTextMustBeNulFree()
     {
         Assert.Contains(ConfigurationValidator.Validate(Off(new() { Arguments = ["a\0"] }), false), e => e.Field == "Arguments" && e.Message.Contains("NUL"));
-        Assert.Contains(ConfigurationValidator.Validate(Off(new() { Arguments = ["a"], RawArguments = "b" }), false), e => e.Message.Contains("Choose arguments or raw arguments"));
-        Assert.Contains(ConfigurationValidator.Validate(Off(new() { RawArguments = "\0" }), false), e => e.Field == "Arguments");
         Assert.Contains(ConfigurationValidator.Validate(Off(new() { ScriptText = "\0" }), false), e => e.Field == "Arguments");
         Assert.Empty(ConfigurationValidator.Validate(Off(new() { Arguments = ["a b"] }), false));
-        Assert.Empty(ConfigurationValidator.Validate(Off(new() { RawArguments = "a b" }), false));
     }
 
     [Theory]

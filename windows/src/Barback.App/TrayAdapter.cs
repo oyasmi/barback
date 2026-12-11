@@ -30,6 +30,7 @@ public sealed class TrayAdapter : IDisposable
     private readonly HwndSource source;
     private readonly uint taskbarCreated;
     private long lastDeactivatedAt;
+    private Guid? lastNotificationProgram;
     private int changedQueued;
     private bool disposed;
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
@@ -83,12 +84,30 @@ public sealed class TrayAdapter : IDisposable
             else if (Environment.TickCount64 - lastDeactivatedAt > clickTimer.Interval.TotalMilliseconds + 150) ShowPanel();
         };
         icon.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) clickTimer.Start(); };
-        icon.MouseDoubleClick += (_, e) => { if (e.Button != Forms.MouseButtons.Left) return; clickTimer.Stop(); HidePanel(); ((App)Application.Current).OpenMain(); };
+        icon.MouseDoubleClick += (_, e) => { if (e.Button != Forms.MouseButtons.Left) return; clickTimer.Stop(); HidePanel(); if (Application.Current is App app) app.OpenMain(); };
+        icon.BalloonTipClicked += (_, _) =>
+        {
+            if (Application.Current is App app)
+            {
+                app.OpenMain();
+                main.SelectProgram(lastNotificationProgram);
+            }
+        };
         source = new HwndSource(new HwndSourceParameters("BarbackShellMessages") { Width = 0, Height = 0, WindowStyle = 0 });
         taskbarCreated = RegisterWindowMessage("TaskbarCreated"); source.AddHook(Hook);
         supervisor.Changed += OnChanged;
         WorkbenchTheme.Changed += ThemeChanged;
         OnChanged();
+    }
+    public void ShowNotification(string title, string body, Guid? programId)
+    {
+        if (disposed || string.IsNullOrWhiteSpace(body)) return;
+        Application.Current.Dispatcher.BeginInvoke(() =>
+        {
+            if (disposed) return;
+            lastNotificationProgram = programId;
+            icon.ShowBalloonTip(5000, title, body, Forms.ToolTipIcon.Warning);
+        });
     }
     private void HidePanel() { panelClock.Stop(); panel.Hide(); }
     private nint Hook(nint hwnd, int msg, nint w, nint l, ref bool handled) { if ((uint)msg == taskbarCreated) { icon.Visible = false; icon.Visible = true; } return 0; }

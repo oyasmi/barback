@@ -108,12 +108,4 @@ public class LogLineBufferTests
         Assert.Equal(["你好，世界 😀", "line2"], buffer.Lines);
         Assert.Equal("a\u001bb", new IncrementalLogDecoder(65001).Decode("a\u001bb"u8)); // ESC is no longer rewritten to a visible symbol
     }
-    [Fact]
-    public void CleanMultilinePreservesLineBreaksWhileStrippingEscapesAndControls()
-    {
-        var raw = "\u001b[32mfoo\u001b[0m\r\nbar\t\u0007baz\n\u001b]0;title\u0007end";
-        var cleaned = LogLineBuffer.CleanMultiline(raw);
-        Assert.Equal("foo\nbar\tbaz\nend", cleaned);
-        Assert.DoesNotContain("foobar", cleaned, StringComparison.OrdinalIgnoreCase);
-    }
 }

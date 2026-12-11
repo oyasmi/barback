@@ -20,15 +20,6 @@
   <data name="AddOneshot" xml:space="preserve">
     <value>添加一次性命令</value>
   </data>
-  <data name="Import" xml:space="preserve">
-    <value>迁移 INI 配置</value>
-  </data>
-  <data name="Start" xml:space="preserve">
-    <value>启动 / 运行</value>
-  </data>
-  <data name="Stop" xml:space="preserve">
-    <value>停止 / 中止</value>
-  </data>
   <data name="Restart" xml:space="preserve">
     <value>重启服务</value>
   </data>
@@ -92,9 +83,6 @@
   <data name="Arguments" xml:space="preserve">
     <value>参数（每行一个参数，空行表示空参数）</value>
   </data>
-  <data name="Raw" xml:space="preserve">
-    <value>高级原始参数（与参数列表互斥）</value>
-  </data>
   <data name="WorkingDirectory" xml:space="preserve">
     <value>工作目录</value>
   </data>
@@ -143,20 +131,8 @@
   <data name="DirtyPrompt" xml:space="preserve">
     <value>离开前保存更改吗？</value>
   </data>
-  <data name="StopConfirm" xml:space="preserve">
-    <value>停止所有活动服务和一次性命令？提交时将重新计算数量。</value>
-  </data>
-  <data name="RestartConfirm" xml:space="preserve">
-    <value>重启全部已启用服务？不会执行一次性命令。</value>
-  </data>
   <data name="ForceConfirm" xml:space="preserve">
     <value>立即终止整个进程树，跳过停止宽限期？</value>
-  </data>
-  <data name="ExitConfirm" xml:space="preserve">
-    <value>退出 Barback 并停止所有活动程序？</value>
-  </data>
-  <data name="DeleteConfirm" xml:space="preserve">
-    <value>删除配置及历史？请先停止并确认清理完成。</value>
   </data>
   <data name="CopyConfirm" xml:space="preserve">
     <value>复制配置及加密敏感值？副本将禁用且不会自动启动。</value>
@@ -209,9 +185,6 @@
   <data name="Follow" xml:space="preserve">
     <value>跟随输出</value>
   </data>
-  <data name="Pause" xml:space="preserve">
-    <value>暂停滚动</value>
-  </data>
   <data name="NoOutput" xml:space="preserve">
     <value>尚无输出</value>
   </data>
@@ -221,12 +194,6 @@
   <data name="Pending" xml:space="preserve">
     <value>已保存配置在下次启动时生效。</value>
   </data>
-  <data name="ImportHint" xml:space="preserve">
-    <value>仅解析预览，不执行或翻译命令。导入草稿保持禁用。</value>
-  </data>
-  <data name="ImportSelected" xml:space="preserve">
-    <value>导入禁用草稿</value>
-  </data>
   <data name="Encoding" xml:space="preserve">
     <value>日志编码代码页</value>
   </data>
@@ -235,12 +202,6 @@
   </data>
   <data name="LogSegments" xml:space="preserve">
     <value>保留轮转段数</value>
-  </data>
-  <data name="Status" xml:space="preserve">
-    <value>状态</value>
-  </data>
-  <data name="Pid" xml:space="preserve">
-    <value>主 PID</value>
   </data>
   <data name="ConfigVersion" xml:space="preserve">
     <value>运行配置版本</value>
@@ -254,9 +215,6 @@
   <data name="Code" xml:space="preserve">
     <value>退出码</value>
   </data>
-  <data name="Reason" xml:space="preserve">
-    <value>原因</value>
-  </data>
   <data name="Detail" xml:space="preserve">
     <value>详情</value>
   </data>
@@ -269,14 +227,8 @@
   <data name="Unavailable" xml:space="preserve">
     <value>不可用</value>
   </data>
-  <data name="Busy" xml:space="preserve">
-    <value>等待清理完成</value>
-  </data>
   <data name="InterruptedConfirm" xml:space="preserve">
     <value>上次一次性命令结果未知，确认使用当前配置重新运行？</value>
-  </data>
-  <data name="NoPrograms" xml:space="preserve">
-    <value>添加服务或一次性命令开始使用。</value>
   </data>
   <data name="PhaseStopped" xml:space="preserve">
     <value>已停止</value>
@@ -359,15 +311,6 @@
   <data name="HistoryLimit">
     <value>完成记录保留次数</value>
   </data>
-  <data name="RerunConfirm">
-    <value>确认使用当前配置重新运行？一次性命令的副作用可能再次发生。</value>
-  </data>
-  <data name="FullSearch">
-    <value>搜索磁盘日志（最多 1,000 项）</value>
-  </data>
-  <data name="CancelSearch">
-    <value>取消搜索</value>
-  </data>
   <data name="ClearUnresolvedConfirm" xml:space="preserve">
     <value>Barback 记录了“{1}”上次停止前的进程 {0}，它可能仍在运行。请在任务管理器中确认该进程已结束；继续可能导致重复运行。仍要清除失败状态吗？</value>
   </data>
@@ -409,9 +352,6 @@
   </data>
   <data name="CloseContinues" xml:space="preserve">
     <value>关闭窗口后继续运行</value>
-  </data>
-  <data name="LocalProcesses" xml:space="preserve">
-    <value>本地进程管理</value>
   </data>
   <data name="LocalOutput" xml:space="preserve">
     <value>输出仅保存在本机</value>
@@ -793,24 +733,6 @@ CPU {1} · 内存 {2} MiB</value>
   <data name="EventInternalError" xml:space="preserve">
     <value>内部错误</value>
   </data>
-  <data name="ImportColumn" xml:space="preserve">
-    <value>导入</value>
-  </data>
-  <data name="ImportRenameHint" xml:space="preserve">
-    <value>请在预览中为重名项改名，或取消勾选以跳过。</value>
-  </data>
-  <data name="ImportConflictExisting" xml:space="preserve">
-    <value>名称已存在</value>
-  </data>
-  <data name="ImportConflictBatch" xml:space="preserve">
-    <value>本次导入中名称重复</value>
-  </data>
-  <data name="ImportNameRequired" xml:space="preserve">
-    <value>需要名称</value>
-  </data>
-  <data name="ImportBlocked" xml:space="preserve">
-    <value>{0} 行存在名称问题。请修正或取消勾选后再导入。</value>
-  </data>
   <data name="RestoredSuffix" xml:space="preserve">
     <value>（恢复）</value>
   </data>
@@ -835,9 +757,6 @@ CPU {1} · 内存 {2} MiB</value>
   <data name="NeedsReentry" xml:space="preserve">
     <value>需要重新输入</value>
   </data>
-  <data name="ApplicationEnvironmentNeedsInput" xml:space="preserve">
-    <value>部分应用级敏感值无法解密。在“设置 / 环境”中重新输入或删除它们之前，程序无法启动。</value>
-  </data>
   <data name="VariableName" xml:space="preserve">
     <value>变量名称</value>
   </data>
@@ -852,9 +771,6 @@ CPU {1} · 内存 {2} MiB</value>
   </data>
   <data name="SavedConfiguration" xml:space="preserve">
     <value>已保存，变更在下一次启动时生效。</value>
-  </data>
-  <data name="OpenSeparate" xml:space="preserve">
-    <value>在独立窗口打开</value>
   </data>
   <data name="SearchLoaded" xml:space="preserve">
     <value>搜索已加载输出</value>
@@ -873,9 +789,6 @@ CPU {1} · 内存 {2} MiB</value>
   </data>
   <data name="LogRotated" xml:space="preserve">
     <value>[日志已轮转]</value>
-  </data>
-  <data name="RecentOutput" xml:space="preserve">
-    <value>[仅展示最近输出]</value>
   </data>
   <data name="NewOutput" xml:space="preserve">
     <value>有新输出，继续跟随可跳到末尾。</value>
@@ -928,26 +841,14 @@ CPU {1} · 内存 {2} MiB</value>
   <data name="EnvironmentTitle" xml:space="preserve">
     <value>环境变量</value>
   </data>
-  <data name="EditEnvironment" xml:space="preserve">
-    <value>编辑环境变量</value>
-  </data>
   <data name="StartupUnavailable" xml:space="preserve">
-    <value>登录启动在已签名的安装版本中提供。</value>
+    <value>无法访问 Windows 启动设置。</value>
   </data>
   <data name="StartupEnabled" xml:space="preserve">
     <value>已开启</value>
   </data>
   <data name="StartupDisabled" xml:space="preserve">
     <value>未开启</value>
-  </data>
-  <data name="StartupDisabledByUser" xml:space="preserve">
-    <value>已在 Windows 启动设置中禁用</value>
-  </data>
-  <data name="StartupDisabledByPolicy" xml:space="preserve">
-    <value>已被系统策略禁用</value>
-  </data>
-  <data name="StartupEnabledByPolicy" xml:space="preserve">
-    <value>已被系统策略开启</value>
   </data>
   <data name="OK" xml:space="preserve">
     <value>确定</value>
@@ -979,9 +880,6 @@ CPU {1} · 内存 {2} MiB</value>
   <data name="WrapLines" xml:space="preserve">
     <value>自动换行</value>
   </data>
-  <data name="SearchLocation" xml:space="preserve">
-    <value>{0} · 第 {1} 个字符</value>
-  </data>
   <data name="StopWaitSeconds" xml:space="preserve">
     <value>停止宽限期（秒）</value>
   </data>
@@ -1006,23 +904,8 @@ CPU {1} · 内存 {2} MiB</value>
   <data name="RestartNow" xml:space="preserve">
     <value>立即重启</value>
   </data>
-  <data name="Preview" xml:space="preserve">
-    <value>预览</value>
-  </data>
-  <data name="ImportEmpty" xml:space="preserve">
-    <value>未在输入中找到任何 [program:x] 配置节。</value>
-  </data>
-  <data name="ImportOpenFile" xml:space="preserve">
-    <value>打开文件…</value>
-  </data>
-  <data name="SearchingDisk" xml:space="preserve">
-    <value>正在搜索日志文件…</value>
-  </data>
   <data name="SearchPrevious" xml:space="preserve">
     <value>上一处匹配</value>
-  </data>
-  <data name="SearchNoMatches" xml:space="preserve">
-    <value>日志文件中未找到匹配项。</value>
   </data>
   <data name="OperationSucceeded" xml:space="preserve">
     <value>已完成。</value>
@@ -1040,8 +923,5 @@ CPU {1} · 内存 {2} MiB</value>
   </data>
   <data name="BackupFile" xml:space="preserve">
     <value>配置备份文件</value>
-  </data>
-  <data name="NotificationStatusError" xml:space="preserve">
-    <value>桌面通知不可用：{0}</value>
   </data>
 </root>

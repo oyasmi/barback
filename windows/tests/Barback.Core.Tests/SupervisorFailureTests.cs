@@ -64,20 +64,6 @@ public class SupervisorFailureTests
     }
 
 
-    [Fact] // F6
-    public async Task ManualStartFailsFastWhenHostReportsFixableBlock()
-    {
-        var root = SupervisorFixture.Temp(); try
-        {
-            var store = new MemoryStore(); var service = SupervisorFixture.Config(root); store.Configs.Add(service); var host = new FakeHost(store) { LaunchBlocked = new ApplicationEnvironmentNeedsInputException() };
-            await using var supervisor = new Supervisor(store, host, new ActorClock(), root); await supervisor.InitializeAsync();
-            await Assert.ThrowsAsync<ApplicationEnvironmentNeedsInputException>(() => supervisor.SendAsync(service.Id, Signal.Start));
-            Assert.Empty(host.Runs); Assert.Empty(store.Runs); Assert.Null(supervisor.StorageError); Assert.Equal(Phase.Stopped, supervisor.Snapshot.Single().Runtime.Phase);
-        }
-        finally { Directory.Delete(root, true); }
-    }
-
-
     [Fact] // F8
     public async Task MaintenanceRequestsAreCoalescedUntilThePassFinishes()
     {

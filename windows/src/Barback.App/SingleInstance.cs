@@ -13,11 +13,11 @@ public sealed class SingleInstance : IDisposable
     private readonly Task? server;
     private bool disposed;
     public bool IsOwner { get; }
-    public SingleInstance(bool packaged, Action activated)
+    public SingleInstance(Action activated)
     {
         using var identity = WindowsIdentity.GetCurrent();
         var sid = identity.User!;
-        var name = "Barback-" + (packaged ? "Release-" : "Dev-") + sid.Value;
+        var name = "Barback-" + sid.Value;
         pipeName = name;
         var security = new MutexSecurity(); security.SetAccessRuleProtection(true, false); security.AddAccessRule(new MutexAccessRule(sid, MutexRights.FullControl, AccessControlType.Allow));
         mutex = MutexAcl.Create(false, "Global\\" + name, out _, security);

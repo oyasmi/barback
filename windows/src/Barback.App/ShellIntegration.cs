@@ -3,40 +3,20 @@ using System.IO.Compression;
 using System.Text.Json;
 using Barback.Core;
 using Barback.Storage;
-using Microsoft.Windows.AppNotifications;
-using Microsoft.Windows.AppNotifications.Builder;
-using Windows.ApplicationModel;
-using Windows.Storage;
+using Microsoft.Win32;
 namespace Barback.App;
 
 public sealed class ShellIntegration : IDisposable
 {
-    private bool registered;
-    public bool Packaged { get; }
-    public string Root { get; }
-    public string? NotificationError { get; private set; }
+    private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
+    private const string RunValueName = "Barback";
+
+    public string Root { get; } = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Barback");
     public AppLog? Log { get; set; }
     private readonly NotificationThrottle throttle = new();
     public bool NotificationsEnabled { get; set; } = true;
-    public ShellIntegration()
-    {
-        try { _ = Package.Current.Id; Packaged = true; Root = Path.Combine(ApplicationData.Current.LocalFolder.Path, "Barback"); }
-        catch { Root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Barback", "Dev"); }
-    }
-    public void RegisterNotifications(Action<Guid?> navigate)
-    {
-        try
-        {
-            AppNotificationManager.Default.NotificationInvoked += (_, args) =>
-            {
-                // Notification arguments are navigation identifiers, never actions or commands.
-                var query = args.Argument.Split('&').Select(x => x.Split('=', 2)).FirstOrDefault(x => x.Length == 2 && x[0] == "program");
-                navigate(query is not null && Guid.TryParse(query[1], out var id) ? id : null);
-            };
-            AppNotificationManager.Default.Register(); registered = true;
-        }
-        catch (Exception ex) { NotificationError = ex.Message; Log?.Error("notification", "Notification registration failed.", ex); }
-    }
+    public Action<string, string, Guid?>? NotificationSender { get; set; }
+
     private static string Body(EventRecord e) => e.Type switch
     {
         "Fatal" => Text.Format("NotifyFatal", Summary(e.Detail)),
@@ -48,34 +28,48 @@ public sealed class ShellIntegration : IDisposable
         _ => Text.Get("Error")
     };
     private static string Summary(string detail) { var line = detail.Split('\n')[0].Trim(); return line.Length <= 160 ? line : line[..160] + "…"; }
+
     public void Notify(EventRecord e, string? programName)
     {
-        if (!registered || !NotificationsEnabled || !throttle.ShouldNotify(e)) return;
+        if (!NotificationsEnabled || !throttle.ShouldNotify(e)) return;
+        try { NotificationSender?.Invoke(programName ?? "Barback", Body(e), e.ProgramId); }
+        catch (Exception ex) { Log?.Error("notification", "Could not show a notification.", ex); }
+    }
+
+    /// <summary>A resource-key suffix ("Startup" + value), never display text.</summary>
+    public Task<string> StartupStateAsync()
+    {
         try
         {
-            var builder = new AppNotificationBuilder().AddText(programName ?? "Barback").AddText(Body(e));
-            if (e.ProgramId is Guid id) builder.AddArgument("program", id.ToString());
-            AppNotificationManager.Default.Show(builder.BuildNotification());
+            using var key = Registry.CurrentUser.OpenSubKey(RunKeyPath, writable: false);
+            var value = key?.GetValue(RunValueName) as string;
+            return Task.FromResult(string.IsNullOrWhiteSpace(value) ? "Disabled" : "Enabled");
         }
-        catch (Exception ex) { NotificationError = ex.Message; Log?.Error("notification", "Could not show a notification.", ex); }
+        catch { return Task.FromResult("Unavailable"); }
     }
-    /// <summary>A resource-key suffix ("Startup" + value), never display text.</summary>
-    public async Task<string> StartupStateAsync() => !Packaged ? "Unavailable" : (await StartupTask.GetAsync("BarbackStartup")).State.ToString();
-    public async Task SetStartupAsync(bool enable)
+
+    public Task SetStartupAsync(bool enable)
     {
-        if (!Packaged) throw new InvalidOperationException("Login startup requires a signed MSIX installation.");
-        var task = await StartupTask.GetAsync("BarbackStartup");
-        if (!enable) { task.Disable(); return; }
-        if (task.State is StartupTaskState.DisabledByUser or StartupTaskState.DisabledByPolicy) { Open("ms-settings:startupapps"); return; }
-        await task.RequestEnableAsync();
+        using var key = Registry.CurrentUser.CreateSubKey(RunKeyPath, writable: true)
+            ?? throw new InvalidOperationException("Could not open current-user startup registry key.");
+        if (!enable) { key.DeleteValue(RunValueName, throwOnMissingValue: false); return Task.CompletedTask; }
+        var exe = Environment.ProcessPath;
+        if (string.IsNullOrWhiteSpace(exe)) throw new InvalidOperationException("Could not determine the Barback executable path.");
+        key.SetValue(RunValueName, $"\"{exe}\" --startup", RegistryValueKind.String);
+        return Task.CompletedTask;
     }
-    public static void Open(string path) => Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+
+    public static void Open(string path)
+    {
+        using var process = Process.Start(new ProcessStartInfo(path) { UseShellExecute = true });
+    }
+
     public async Task DiagnosticsAsync(string destination, Supervisor supervisor, SqliteStore store)
     {
         var temp = Path.Combine(Path.GetTempPath(), "barback-diagnostics-" + Guid.NewGuid().ToString("N")); Directory.CreateDirectory(temp);
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(temp, "system.json"), JsonSerializer.Serialize(new { app = typeof(App).Assembly.GetName().Version?.ToString(), architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(), os = Environment.OSVersion.ToString(), schema = SqliteStore.SchemaVersion, packaged = Packaged }));
+            await File.WriteAllTextAsync(Path.Combine(temp, "system.json"), JsonSerializer.Serialize(new { app = typeof(App).Assembly.GetName().Version?.ToString(), architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString(), os = Environment.OSVersion.ToString(), schema = SqliteStore.SchemaVersion }));
             var configs = supervisor.Snapshot.Select(x => new { x.Config.Id, x.Config.Name, x.Config.Kind, x.Config.Enabled, x.Config.Version, x.Runtime.Phase, x.Runtime.Generation, x.Runtime.ExitCode, mode = x.Config.Launch.Mode, stop = x.Config.Launch.StopMode, environmentKeys = x.Config.Launch.Environment.Select(e => new { e.Key, e.Sensitive, e.Remove }) });
             await File.WriteAllTextAsync(Path.Combine(temp, "config-structure.json"), JsonSerializer.Serialize(configs));
             // Event details may contain OS-generated command paths; export stable fields only.
@@ -103,5 +97,6 @@ public sealed class ShellIntegration : IDisposable
         }
         finally { Directory.Delete(temp, true); }
     }
-    public void Dispose() { if (registered) { registered = false; try { AppNotificationManager.Default.Unregister(); } catch { } } }
+
+    public void Dispose() { }
 }

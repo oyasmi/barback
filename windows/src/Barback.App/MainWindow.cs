@@ -2,7 +2,6 @@ using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.Text.Json;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
@@ -26,12 +25,10 @@ public partial class MainWindow : Window
     private readonly ICollectionView programView;
     private readonly DispatcherTimer sampler = new() { Interval = TimeSpan.FromSeconds(2) };
     private readonly Dictionary<Guid, (TimeSpan Cpu, DateTime At)> lastMetrics = [];
-    private readonly Dictionary<Guid, LogWindow> logWindows = [];
     private readonly TextBlock noOutputPlaceholder;
     private TextBlock? startupStatusText;
-    private TextBlock? notificationErrorText;
     private TextBlock? themeNoteText;
-    private readonly Dictionary<string, RadioButton> themeCards = [];
+    private ComboBox? themeCombo;
     private bool loadingTheme;
     /// <summary>Runs behind the Activity table, and the newest runs of the program shown in the detail pane.</summary>
     private RunRecord[] activityRuns = [], programRuns = [];
@@ -163,25 +160,21 @@ public partial class MainWindow : Window
     {
         if (storageBannerShown) dismissedStorageError = supervisor.StorageError;
         storageBannerShown = false; Message.Tag = null;
-        // A fixable launch block gets its own wording and a shortcut to the place that fixes it.
-        bool environmentBlocked = ex is ApplicationEnvironmentNeedsInputException;
-        Message.Text = environmentBlocked ? Text.Get("ApplicationEnvironmentNeedsInput") : Text.Get("Error") + "\n" + ex.Message;
-        MessageAction.Visibility = environmentBlocked ? Visibility.Visible : Visibility.Collapsed;
+        Message.Text = Text.Get("Error") + "\n" + ex.Message;
         MessagePanel.Visibility = Visibility.Visible;
     }
-    private void OpenEnvironmentFromMessage(object sender, RoutedEventArgs e) => new EnvironmentWindow(store, host) { Owner = this }.ShowDialog();
     private void DismissMessage(object sender, RoutedEventArgs e)
     {
         // A dismissed storage error stays hidden until a different one appears.
         if (storageBannerShown) dismissedStorageError = supervisor.StorageError;
-        storageBannerShown = false; MessageAction.Visibility = Visibility.Collapsed; MessagePanel.Visibility = Visibility.Collapsed;
+        storageBannerShown = false; MessagePanel.Visibility = Visibility.Collapsed;
     }
     private void SyncStorageBanner()
     {
         var storage = supervisor.StorageError;
         if (storage is null) { if (storageBannerShown) { storageBannerShown = false; MessagePanel.Visibility = Visibility.Collapsed; } dismissedStorageError = null; return; }
         if (storage == dismissedStorageError || storageBannerShown && Message.Tag as string == storage) return;
-        Message.Text = Text.Format("StorageErrorBanner", storage); Message.Tag = storage; storageBannerShown = true; MessageAction.Visibility = Visibility.Collapsed; MessagePanel.Visibility = Visibility.Visible;
+        Message.Text = Text.Format("StorageErrorBanner", storage); Message.Tag = storage; storageBannerShown = true; MessagePanel.Visibility = Visibility.Visible;
     }
     private static Brush Brush(string key) => (Brush)Application.Current.FindResource(key);
 
@@ -280,7 +273,7 @@ public partial class MainWindow : Window
         bool first = rows.Count == 0;
         EmptyHeading.Text = Text.Get(first ? "EmptyHeading" : scope == "attention" ? "NothingToResolve" : "NoMatches");
         EmptyDescription.Text = Text.Get(first ? "EmptyDescription" : scope == "attention" ? "NothingToResolveHint" : "NoMatchesHint");
-        EmptyAdd.Visibility = first ? Visibility.Visible : Visibility.Collapsed; EmptyImport.Visibility = EmptyAdd.Visibility;
+        EmptyAdd.Visibility = first ? Visibility.Visible : Visibility.Collapsed;
         ClearFilter.Visibility = first ? Visibility.Collapsed : Visibility.Visible;
     }
     private void ApplyFilter()
@@ -317,11 +310,6 @@ public partial class MainWindow : Window
     }
     private void RefreshSettingsDynamicStatus()
     {
-        if (notificationErrorText is not null)
-        {
-            notificationErrorText.Text = shell.NotificationError is string err ? Text.Format("NotificationStatusError", err) : "";
-            notificationErrorText.Visibility = shell.NotificationError is null ? Visibility.Collapsed : Visibility.Visible;
-        }
         if (startupStatusText is not null) _ = GuardAsync(async () => startupStatusText.Text = await StartupTextAsync());
     }
     private void RefreshNavigation()
@@ -505,14 +493,14 @@ public partial class MainWindow : Window
             else if (run?.LogDirectory is string nextDirectory && sameServiceLive)
             {
                 logView!.SwitchRun(nextDirectory, encoding, Text.Format("RunSeparator", run.Started.ToLocalTime().ToString("MM-dd HH:mm:ss", CultureInfo.CurrentUICulture), run.ConfigVersion));
-                logView.OpenSeparate = () => OpenLogWindow(run, encoding); displayedRun = run.Id;
+                displayedRun = run.Id;
             }
             else
             {
                 ClearLog(); displayedRun = run?.Id; displayedProgram = snapshot?.Config.Id; displayedHistorical = historical is not null;
                 if (run?.LogDirectory is string directory)
                 {
-                    logView = new(directory, encoding, isLive: runIsLive) { OpenSeparate = () => OpenLogWindow(run, encoding) };
+                    logView = new(directory, encoding, isLive: runIsLive);
                     logView.SetHostMinimized(!IsActivelyShown);
                     LogHost.Content = logView;
                 }
@@ -527,7 +515,6 @@ public partial class MainWindow : Window
         var launch = config.Launch;
         return Text.Get("Mode") + "\n" + Text.Option(launch.Mode) + "\n\n" + Text.Get("Executable") + "\n" + launch.Executable
             + "\n\n" + Text.Get("Arguments") + "\n" + string.Join("\n", launch.Arguments)
-            + (launch.RawArguments is null ? "" : "\n" + launch.RawArguments)
             + (launch.Mode == ExecutionMode.PowerShellFile ? "\n\n" + Text.Get("ScriptPath") + "\n" + launch.ScriptPath : "")
             + (launch.Mode is ExecutionMode.Cmd or ExecutionMode.PowerShellText ? "\n\n" + Text.Get("ScriptText") + "\n" + launch.ScriptText : "")
             + "\n\n" + Text.Get("WorkingDirectory") + "\n" + launch.WorkingDirectory
@@ -569,7 +556,6 @@ public partial class MainWindow : Window
         if (latest is null || ProgramActionPolicy.Primary(latest).Signal != signal) return;
         await supervisor.SendAsync(id, signal);
     }
-    public Task SelectedAsync(Signal signal) => selected is null ? Task.CompletedTask : SendAsync(selected.Id, signal);
     private Task SendAsync(Guid id, Signal signal)
     {
         var snapshot = supervisor.Snapshot.FirstOrDefault(s => s.Config.Id == id);
@@ -648,8 +634,9 @@ public partial class MainWindow : Window
     private async Task CopyAsync(Guid id)
     {
         var config = supervisor.Snapshot.FirstOrDefault(s => s.Config.Id == id)?.Config; if (config is null || !Ask(Text.Get("CopyConfirm") + "\n\n" + config.Name)) return;
-        string name = config.Name + " " + Text.Get("CopySuffix"); int suffix = 2;
-        while (supervisor.Snapshot.Any(s => s.Config.NameKey == name.Trim().Normalize().ToUpperInvariant())) name = config.Name + " " + Text.Get("CopySuffix") + " " + suffix++;
+        var used = supervisor.Snapshot.Select(s => s.Config.NameKey).ToHashSet();
+        string Suffix(int attempt) => attempt == 1 ? Text.Get("CopySuffix") : Text.Get("CopySuffix") + " " + attempt;
+        var name = ProgramNames.MakeUnique(config.Name, Suffix, used);
         var copy = config with { Id = Guid.NewGuid(), Version = 0, Name = name, Enabled = false, Policy = config.Policy with { Autostart = false } };
         await supervisor.SaveAsync(copy, 0); await EditAsync(supervisor.Snapshot.First(s => s.Config.Id == copy.Id).Config, copy.Kind);
     }
@@ -676,7 +663,6 @@ public partial class MainWindow : Window
         }
         await supervisor.DeleteAsync(id);
     }
-    private void ImportClick(object sender, RoutedEventArgs e) => new ImportWindow(supervisor) { Owner = this }.ShowDialog();
 
     /// <summary>
     /// Runs on every state change (at most once per second). It used to read the newest 5000 runs each time, even on the
@@ -794,19 +780,6 @@ public partial class MainWindow : Window
             await supervisor.SendAsync(run.ProgramId, Signal.Start); SelectProgram(run.ProgramId); DetailTabs.SelectedIndex = 0;
         });
     }
-    private void OpenLogWindow(RunRecord run, int encoding)
-    {
-        if (run.LogDirectory is null) return;
-        if (logWindows.TryGetValue(run.Id, out var existing))
-        {
-            existing.Show();
-            if (existing.WindowState == WindowState.Minimized) existing.WindowState = WindowState.Normal;
-            existing.Activate();
-            return;
-        }
-        var window = new LogWindow(run.LogDirectory, encoding, isLive: run.Ended is null); logWindows[run.Id] = window;
-        window.Closed += (_, _) => logWindows.Remove(run.Id); window.Show();
-    }
 
     private UIElement BuildSettings()
     {
@@ -816,27 +789,21 @@ public partial class MainWindow : Window
         Heading("GeneralSettings"); Hint("CloseContinues");
         var close = new CheckBox { Content = Text.Get("CloseExit"), IsChecked = (Application.Current as App)?.CloseExits == true, Margin = new(0, 0, 0, 14) };
         close.Click += async (_, _) => await GuardAsync(async () => { await store.SetSettingAsync("close_exits", close.IsChecked == true ? "true" : "false"); if (Application.Current is App app) app.CloseExits = close.IsChecked == true; }); panel.Children.Add(close);
-        panel.Children.Add(new TextBlock { Text = Text.Get("Theme"), FontSize = 13, FontWeight = FontWeights.Medium, Margin = new(0, 0, 0, 8) });
-        var themeRow = new WrapPanel { Margin = new(0, 0, 0, 4) };
-        themeCards.Clear();
-        foreach (var (key, labelKey) in new[] { ("System", "ThemeSystem"), ("Light", "ThemeLight"), ("Dark", "ThemeDark") })
+        var themeChoices = new[] { new FilterChoice("System", Text.Get("ThemeSystem")), new FilterChoice("Light", Text.Get("ThemeLight")), new FilterChoice("Dark", Text.Get("ThemeDark")) };
+        themeCombo = new ComboBox { ItemsSource = themeChoices, DisplayMemberPath = "Label", SelectedValuePath = "Key", SelectedValue = WorkbenchTheme.Preference, MaxWidth = 260, HorizontalAlignment = HorizontalAlignment.Left, Margin = new(0, 0, 0, 6) };
+        themeCombo.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Theme"));
+        panel.Children.Add(new Label { Content = Text.Get("Theme"), Target = themeCombo }); panel.Children.Add(themeCombo);
+        themeCombo.SelectionChanged += async (_, _) =>
         {
-            var card = BuildThemeCard(key, Text.Get(labelKey));
-            card.Checked += async (_, _) =>
-            {
-                if (!ready || loadingTheme) return;
-                WorkbenchTheme.Set(key);
-                RefreshThemeNote();
-                await GuardAsync(() => store.SetSettingAsync("theme", key));
-            };
-            themeCards[key] = card;
-            themeRow.Children.Add(card);
-        }
-        panel.Children.Add(themeRow);
-        themeNoteText = new TextBlock { Style = (Style)FindResource("Caption"), Margin = new(0, 0, 0, 14) };
+            if (!ready || loadingTheme || themeCombo.SelectedValue is not string key) return;
+            WorkbenchTheme.Set(key);
+            RefreshThemeNote();
+            await GuardAsync(() => store.SetSettingAsync("theme", key));
+        };
+        themeNoteText = new TextBlock { Style = (Style)FindResource("Caption"), Margin = new(0, 0, 0, 12) };
         panel.Children.Add(themeNoteText);
         bool themeLoaded = false;
-        themeRow.Loaded += async (_, _) =>
+        themeCombo.Loaded += async (_, _) =>
         {
             if (themeLoaded) return;
             themeLoaded = true;
@@ -844,8 +811,7 @@ public partial class MainWindow : Window
             try
             {
                 var saved = await store.GetSettingAsync("theme") ?? "System";
-                var normalized = themeCards.ContainsKey(saved) ? saved : "System";
-                themeCards[normalized].IsChecked = true;
+                themeCombo.SelectedValue = saved is "System" or "Light" or "Dark" ? saved : "System";
                 RefreshThemeNote();
             }
             finally { loadingTheme = false; }
@@ -855,11 +821,8 @@ public partial class MainWindow : Window
         panel.Children.Add(new Label { Content = Text.Get("Language"), Target = language }); panel.Children.Add(language);
         language.SelectionChanged += async (_, _) => await GuardAsync(() => store.SetSettingAsync("language", (string)language.SelectedValue));
         Heading("Notifications"); Hint("NotificationHint");
-        var notifications = new CheckBox { Content = Text.Get("Notifications"), IsChecked = shell.NotificationsEnabled, Margin = new(0, 0, 0, 8) };
+        var notifications = new CheckBox { Content = Text.Get("Notifications"), IsChecked = shell.NotificationsEnabled, Margin = new(0, 0, 0, 12) };
         notifications.Click += async (_, _) => await GuardAsync(async () => { await store.SetSettingAsync("notifications", notifications.IsChecked == true ? "true" : "false"); shell.NotificationsEnabled = notifications.IsChecked == true; }); panel.Children.Add(notifications);
-        notificationErrorText = new TextBlock { Style = (Style)FindResource("Caption"), Margin = new(0, 0, 0, 12), Visibility = Visibility.Collapsed };
-        notificationErrorText.SetResourceReference(TextBlock.ForegroundProperty, "WarningBrush");
-        panel.Children.Add(notificationErrorText);
         Heading("LoginStartup");
         startupStatusText = new TextBlock { Style = (Style)FindResource("Caption"), Margin = new(0, 0, 0, 10) }; panel.Children.Add(startupStatusText);
         startupStatusText.Loaded += async (_, _) => await GuardAsync(async () => startupStatusText.Text = await StartupTextAsync());
@@ -867,9 +830,7 @@ public partial class MainWindow : Window
         startupActions.Children.Add(Button("LoginEnable", async () => { await shell.SetStartupAsync(true); startupStatusText.Text = await StartupTextAsync(); }));
         startupActions.Children.Add(Button("LoginDisable", async () => { await shell.SetStartupAsync(false); startupStatusText.Text = await StartupTextAsync(); }));
         startupActions.Children.Add(Button("LoginSettings", () => { ShellIntegration.Open("ms-settings:startupapps"); return Task.CompletedTask; }));
-        foreach (var action in startupActions.Children.OfType<Button>().Take(2)) action.IsEnabled = shell.Packaged;
         Heading("EnvironmentTitle"); Hint("EnvironmentHint");
-        panel.Children.Add(Button("EditEnvironment", () => { new EnvironmentWindow(store, host) { Owner = this }.ShowDialog(); return Task.CompletedTask; }));
         var refreshed = new TextBlock { Style = (Style)FindResource("Caption"), TextWrapping = TextWrapping.Wrap, Margin = new(0, 6, 0, 0) };
         panel.Children.Add(Button("RefreshEnvironment", () =>
         {
@@ -882,7 +843,6 @@ public partial class MainWindow : Window
         Heading("DataSettings"); panel.Children.Add(new TextBlock { Text = store.Root, Style = (Style)FindResource("Caption"), Margin = new(0, 0, 0, 8) });
         var dataActions = new WrapPanel(); panel.Children.Add(dataActions);
         dataActions.Children.Add(Button("OpenData", () => { ShellIntegration.Open(store.Root); return Task.CompletedTask; }));
-        dataActions.Children.Add(Button("Import", () => { new ImportWindow(supervisor) { Owner = this }.ShowDialog(); return Task.CompletedTask; }));
         dataActions.Children.Add(Button("Backup", async () => { var dialog = new SaveFileDialog { Filter = "SQLite|*.db", FileName = "barback-backup.db" }; if (dialog.ShowDialog(this) == true) { await store.BackupDatabaseAsync(dialog.FileName); Dialog.Notify(Text.Get("OperationSucceeded"), DialogTone.Info, this); } }));
         dataActions.Children.Add(Button("Export", async () => { var dialog = new SaveFileDialog { Filter = "JSON|*.json", FileName = "barback-config.json" }; if (dialog.ShowDialog(this) == true) { await store.ExportPortableAsync(dialog.FileName); Dialog.Notify(Text.Get("OperationSucceeded"), DialogTone.Info, this); } }));
         dataActions.Children.Add(Button("Restore", async () => { if (await RestoreAsync()) Dialog.Notify(Text.Get("OperationSucceeded"), DialogTone.Info, this); }));
@@ -890,72 +850,6 @@ public partial class MainWindow : Window
         panel.Children.Add(Button("Updates", () => { ShellIntegration.Open("https://github.com/oyasmi/barback/releases"); return Task.CompletedTask; }));
         panel.Children.Add(Button("Exit", () => Application.Current is App app ? app.ExitAsync() : Task.CompletedTask));
         return new ScrollViewer { Content = panel, VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled };
-    }
-    private RadioButton BuildThemeCard(string key, string label)
-    {
-        var stack = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center };
-        var preview = new Border
-        {
-            Width = 84, Height = 50, CornerRadius = new(5), ClipToBounds = true, BorderThickness = new(1),
-            Margin = new(0, 0, 0, 6), Child = BuildThemePreview(key)
-        };
-        preview.SetResourceReference(Border.BorderBrushProperty, "SubtleBorderBrush");
-        stack.Children.Add(preview);
-        stack.Children.Add(new TextBlock { Text = label, FontSize = 12, HorizontalAlignment = HorizontalAlignment.Center });
-        var radio = new RadioButton
-        {
-            GroupName = "BarbackTheme", Tag = key, Content = stack, Style = (Style)FindResource("ThemeOptionCard"),
-            IsChecked = key == WorkbenchTheme.Preference
-        };
-        radio.SetValue(System.Windows.Automation.AutomationProperties.NameProperty, Text.Get("Theme") + ": " + label);
-        return radio;
-    }
-
-    private static UIElement BuildThemePreview(string key)
-    {
-        static UIElement Pane(bool dark)
-        {
-            static SolidColorBrush Solid(string hex) { var b = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex)); b.Freeze(); return b; }
-            var shell = Solid(dark ? "#18191D" : "#ECEEF2");
-            var surface = Solid(dark ? "#1F2127" : "#FFFFFF");
-            var line = Solid(dark ? "#353945" : "#E2E6EE");
-            var primary = Solid(dark ? "#CFD5E2" : "#3A404D");
-            var muted = Solid(dark ? "#5B6273" : "#B5BDCB");
-            var ok = Solid(dark ? "#4ADE97" : "#157347");
-            var exec = Solid(dark ? "#60B5FF" : "#0B66C3");
-
-            var grid = new Grid { Background = surface };
-            grid.ColumnDefinitions.Add(new() { Width = new(22) });
-            grid.ColumnDefinitions.Add(new() { Width = new(1) });
-            grid.ColumnDefinitions.Add(new());
-            var rail = new StackPanel { Background = shell, Margin = new(0) };
-            rail.Children.Add(new Border { Background = muted, Height = 3, Width = 12, CornerRadius = new(1.5), Margin = new(5, 8, 5, 4), HorizontalAlignment = HorizontalAlignment.Left });
-            rail.Children.Add(new Border { Background = muted, Opacity = 0.6, Height = 3, Width = 10, CornerRadius = new(1.5), Margin = new(5, 0, 5, 0), HorizontalAlignment = HorizontalAlignment.Left });
-            grid.Children.Add(rail);
-            var divider = new Border { Background = line }; Grid.SetColumn(divider, 1); grid.Children.Add(divider);
-            var body = new StackPanel { Margin = new(6, 8, 6, 6) }; Grid.SetColumn(body, 2);
-            static UIElement Row(SolidColorBrush dot, SolidColorBrush bar, double width)
-            {
-                var row = new StackPanel { Orientation = Orientation.Horizontal, Margin = new(0, 0, 0, 6) };
-                row.Children.Add(new System.Windows.Shapes.Ellipse { Width = 5, Height = 5, Fill = dot, Margin = new(0, 0, 4, 0), VerticalAlignment = VerticalAlignment.Center });
-                row.Children.Add(new Border { Background = bar, Height = 3.5, Width = width, CornerRadius = new(1.5), VerticalAlignment = VerticalAlignment.Center });
-                return row;
-            }
-            body.Children.Add(Row(ok, primary, 28));
-            body.Children.Add(Row(exec, muted, 20));
-            body.Children.Add(Row(muted, muted, 24));
-            grid.Children.Add(body);
-            return grid;
-        }
-        if (key == "Light") return Pane(false);
-        if (key == "Dark") return Pane(true);
-        var split = new Grid();
-        split.ColumnDefinitions.Add(new()); split.ColumnDefinitions.Add(new() { Width = new(1) }); split.ColumnDefinitions.Add(new());
-        var left = new Border { ClipToBounds = true, Child = Pane(false) }; split.Children.Add(left);
-        var midBrush = new SolidColorBrush(Color.FromArgb(70, 0, 0, 0)); midBrush.Freeze();
-        var mid = new Border { Background = midBrush }; Grid.SetColumn(mid, 1); split.Children.Add(mid);
-        var right = new Border { ClipToBounds = true, Child = Pane(true) }; Grid.SetColumn(right, 2); split.Children.Add(right);
-        return split;
     }
 
     private void RefreshThemeNote()
@@ -976,10 +870,10 @@ public partial class MainWindow : Window
             themeNoteText.Text = "";
             themeNoteText.Visibility = Visibility.Collapsed;
         }
-        if (!loadingTheme && themeCards.TryGetValue(WorkbenchTheme.Preference, out var card) && card.IsChecked != true)
+        if (!loadingTheme && themeCombo is not null && !Equals(themeCombo.SelectedValue, WorkbenchTheme.Preference))
         {
             loadingTheme = true;
-            try { card.IsChecked = true; }
+            try { themeCombo.SelectedValue = WorkbenchTheme.Preference; }
             finally { loadingTheme = false; }
         }
     }

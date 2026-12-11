@@ -120,7 +120,7 @@ public sealed class StoreTests : IAsyncLifetime
         Assert.Equal("exists", (await store.LoadProgramsAsync()).Single().Name);
     }
     [Fact]
-    public async Task RunRetentionKeepsActiveOutputAndCumulativeCount()
+    public async Task RunRetentionKeepsActiveOutput()
     {
         var c = await store.SaveAsync(Draft() with { Policy = new() { HistoryLimit = 2 } }, 0);
         var paths = new List<string>();
@@ -131,7 +131,6 @@ public sealed class StoreTests : IAsyncLifetime
         }
         var active = Guid.NewGuid(); var activeDir = Path.Combine(root, "logs", "runs", active.ToString("N"), active.ToString("N")); Directory.CreateDirectory(activeDir); await File.WriteAllTextAsync(Path.Combine(activeDir, "stdout.log"), "active"); await store.BeginRunAsync(new(active, c.Id, 6, 1, DateTimeOffset.UtcNow.AddSeconds(6), LogDirectory: activeDir));
         await store.MaintainAsync(); Assert.Equal(3, (await store.RunsAsync()).Count); Assert.True(File.Exists(Path.Combine(activeDir, "stdout.log"))); Assert.False(Directory.Exists(paths[0])); Assert.False(Directory.Exists(Path.GetDirectoryName(paths[0])), "empty owner parent is removed with the run output"); Assert.True(Directory.Exists(paths[4]));
-        using var db = InspectDatabase(Path.Combine(root, "barback.db")); await db.OpenAsync(); using var cmd = db.CreateCommand(); cmd.CommandText = "SELECT total_runs FROM programs"; Assert.Equal(6L, await cmd.ExecuteScalarAsync());
     }
     [Fact]
     public async Task ConfigBackupRetentionKeepsTenSnapshots()
@@ -145,29 +144,32 @@ public sealed class StoreTests : IAsyncLifetime
         public string Protect(string s) => "mine:" + Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes(s));
         public string Unprotect(string s) => s.StartsWith("mine:", StringComparison.Ordinal) ? System.Text.Encoding.UTF8.GetString(Convert.FromBase64String(s[5..])) : throw new InvalidOperationException("Sensitive value cannot be decrypted.");
     }
-    [Fact] // F6
-    public async Task ApplicationEnvironmentLoadsUndecryptableSecretsAsNeedsInput()
+    [Fact]
+    public void SecretEnvironmentCodecHandlesUndecryptableAndRemovalEntries()
     {
         var protector = new ForeignKeyProtector();
-        await store.SetSettingAsync(ApplicationEnvironment.SettingKey, System.Text.Json.JsonSerializer.Serialize(new[]
+        var encoded = new[]
         {
-            new EnvironmentEntry("PLAIN", "1"), new EnvironmentEntry("GOOD", new ForeignKeyProtector().Protect("ok"), true), new EnvironmentEntry("BAD", "foreign-cipher", true), new EnvironmentEntry("DROP", null, false, true)
-        }));
-        var loaded = await ApplicationEnvironment.LoadAsync(store, protector);
-        Assert.Equal("ok", loaded.Single(e => e.Key == "GOOD").Value); Assert.False(loaded.Single(e => e.Key == "GOOD").NeedsInput);
-        var bad = loaded.Single(e => e.Key == "BAD"); Assert.True(bad.NeedsInput); Assert.Null(bad.Value);
-        Assert.False(loaded.Single(e => e.Key == "PLAIN").NeedsInput);
-    }
-    [Fact] // F6
-    public async Task ApplicationEnvironmentSaveKeepsNeedsInputAndNeverStoresPlaintext()
-    {
-        var protector = new ForeignKeyProtector();
-        await ApplicationEnvironment.SaveAsync(store, protector, [new("KEEP", null, true, false, true), new("NEW", "s3cret", true), new("GONE", "leftover", true, true), new("PLAIN", "v")]);
-        var raw = (await store.GetSettingAsync(ApplicationEnvironment.SettingKey))!;
-        Assert.DoesNotContain("s3cret", raw); Assert.DoesNotContain("leftover", raw);
-        var loaded = await ApplicationEnvironment.LoadAsync(store, protector);
-        Assert.True(loaded.Single(e => e.Key == "KEEP").NeedsInput); Assert.Equal("s3cret", loaded.Single(e => e.Key == "NEW").Value);
-        Assert.True(loaded.Single(e => e.Key == "GONE").Remove); Assert.Equal("v", loaded.Single(e => e.Key == "PLAIN").Value);
+            new EnvironmentEntry("KEEP", null, true, false, true),
+            new EnvironmentEntry("NEW", "s3cret", true),
+            new EnvironmentEntry("GONE", "leftover", true, true),
+            new EnvironmentEntry("PLAIN", "v")
+        }.Select(e => SecretEnvironment.Encode(e, protector)).ToArray();
+
+        Assert.Null(encoded.Single(e => e.Key == "GONE").Value);
+        Assert.False(encoded.Single(e => e.Key == "GONE").NeedsInput);
+        Assert.NotEqual("s3cret", encoded.Single(e => e.Key == "NEW").Value);
+
+        var decoded = encoded.Select(e => SecretEnvironment.Decode(e, protector)).ToArray();
+        Assert.True(decoded.Single(e => e.Key == "KEEP").NeedsInput);
+        Assert.Equal("s3cret", decoded.Single(e => e.Key == "NEW").Value);
+        Assert.True(decoded.Single(e => e.Key == "GONE").Remove);
+        Assert.False(decoded.Single(e => e.Key == "GONE").NeedsInput);
+        Assert.Equal("v", decoded.Single(e => e.Key == "PLAIN").Value);
+
+        var foreign = SecretEnvironment.Decode(new EnvironmentEntry("BAD", "foreign-cipher", true), protector);
+        Assert.True(foreign.NeedsInput);
+        Assert.Null(foreign.Value);
     }
     private static string Backup(bool encrypted, string secret, string? platform = "windows", int schema = 2) =>
         System.Text.Json.JsonSerializer.Serialize(new { schemaVersion = schema, sourcePlatform = platform, encryptedSecrets = encrypted, programs = new[] { new ProgramConfig { Name = "web", Enabled = true, Policy = new() { Autostart = true }, Launch = new() { Environment = [new("TOKEN", secret, true), new("PLAIN", "1")] } } } });
