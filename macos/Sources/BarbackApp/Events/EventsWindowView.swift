@@ -91,8 +91,8 @@ struct EventsWindowView: View {
     private func color(for level: EventLevel) -> Color {
         switch level {
         case .info: return .primary
-        case .warn: return .orange
-        case .error: return .red
+        case .warn: return ThemePalette.transitioning
+        case .error: return ThemePalette.failure
         }
     }
 

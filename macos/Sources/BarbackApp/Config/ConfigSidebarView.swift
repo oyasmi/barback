@@ -112,7 +112,8 @@ struct ConfigSidebarView: View {
                 }
             }
             .padding(7)
-            .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 6))
+            .background(ThemePalette.inputFill, in: RoundedRectangle(cornerRadius: 6))
+            .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ThemePalette.hairline, lineWidth: 0.5))
             Picker("分组方式", selection: $model.sortMode) {
                 ForEach(ConfigSortMode.allCases) { mode in Text(mode.title).tag(mode) }
             }

@@ -154,12 +154,14 @@ struct LogTextView: NSViewRepresentable {
     var automaticallyScrolls: Binding<Bool> = .constant(true)
     var scrollRequest = 0
     var findRequest = 0
+    @ObservedObject private var appearanceManager = AppearanceManager.shared
 
     @MainActor
     final class Coordinator {
         var revision = -1
         var query = ""
         var fontSize = 0.0
+        var appearanceRevision = -1
         var wasFollowing = false
         var scrollRequest = 0
         var findRequest = 0
@@ -178,6 +180,12 @@ struct LogTextView: NSViewRepresentable {
         textView.usesFindBar = true
         textView.isIncrementalSearchingEnabled = true
         textView.font = .monospacedSystemFont(ofSize: fontSize, weight: .regular)
+        textView.drawsBackground = true
+        textView.backgroundColor = ThemePalette.nsLogBackground
+        textView.textColor = ThemePalette.nsLogText
+        textView.textContainerInset = NSSize(width: 8, height: 8)
+        scrollView.drawsBackground = true
+        scrollView.backgroundColor = ThemePalette.nsLogBackground
         scrollView.contentView.postsBoundsChangedNotifications = true
         let coordinator = context.coordinator
         coordinator.scrollObserver = NotificationCenter.default.addObserver(
@@ -211,8 +219,16 @@ struct LogTextView: NSViewRepresentable {
             storage.addAttribute(.font, value: font, range: NSRange(location: 0, length: storage.length))
             coordinator.fontSize = fontSize
         }
+        if coordinator.appearanceRevision != appearanceManager.revision {
+            textView.backgroundColor = ThemePalette.nsLogBackground
+            nsView.backgroundColor = ThemePalette.nsLogBackground
+            textView.textColor = ThemePalette.nsLogText
+            textView.needsDisplay = true
+            nsView.needsDisplay = true
+            coordinator.appearanceRevision = appearanceManager.revision
+        }
         if coordinator.revision != revision || coordinator.query != query {
-            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: NSColor.textColor]
+            let attributes: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: ThemePalette.nsLogText]
             storage.beginEditing()
             if query.isEmpty, coordinator.query.isEmpty,
                let edit = model.incrementalEdit(since: coordinator.revision), edit.from <= storage.length {

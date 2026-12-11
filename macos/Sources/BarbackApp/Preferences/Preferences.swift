@@ -14,6 +14,7 @@ enum MenuDensity: String {
 /// defaults; renaming them would silently reset everyone's preferences.
 enum Preferences {
     enum Key {
+        static let appearance = "barback.appearance"
         static let menuDensity = "barback.menuDensity"
         static let notifyFatal = "barback.notif.fatal"
         static let notifyRestart = "barback.notif.restart"
@@ -26,6 +27,7 @@ enum Preferences {
     /// the `@AppStorage` defaults in `PreferencesWindowView`.
     static func registerDefaults() {
         UserDefaults.standard.register(defaults: [
+            Key.appearance: AppAppearance.system.rawValue,
             Key.menuDensity: MenuDensity.normal.rawValue,
             Key.notifyFatal: true,
             Key.notifyRestart: true,
@@ -33,6 +35,10 @@ enum Preferences {
             Key.debounceMinutes: 10,
             Key.logFontSize: 11.0
         ])
+    }
+
+    static var appearance: AppAppearance {
+        AppAppearance.stored()
     }
 
     static var menuDensity: MenuDensity {

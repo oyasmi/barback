@@ -37,7 +37,7 @@ struct StatusPanelView: View {
 
     private var separator: some View {
         Rectangle()
-            .fill(Color.primary.opacity(0.08))
+            .fill(ThemePalette.hairline)
             .frame(height: 1)
     }
 
@@ -131,7 +131,11 @@ struct StatusPanelView: View {
         .padding(.vertical, 4)
         .background(
             RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(0.06))
+                .fill(ThemePalette.inputFill)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .strokeBorder(ThemePalette.hairline, lineWidth: 0.5)
         )
     }
 
@@ -153,7 +157,8 @@ struct StatusPanelView: View {
         .foregroundStyle(color)
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.opacity(0.1)))
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(ThemePalette.softBackground(for: color)))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(ThemePalette.softBorder(for: color), lineWidth: 0.75))
     }
 
     // MARK: - List
@@ -285,11 +290,11 @@ struct StatusPanelView: View {
         VStack(spacing: 9) {
             ZStack {
                 Circle()
-                    .fill(Color.accentColor.opacity(0.1))
+                    .fill(ThemePalette.accentSoftFill)
                     .frame(width: 46, height: 46)
                 Image(systemName: "wineglass")
                     .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(Color.accentColor)
+                    .foregroundStyle(ThemePalette.accent)
             }
             Text("还没有托管任何程序")
                 .font(.system(size: 13, weight: .semibold))

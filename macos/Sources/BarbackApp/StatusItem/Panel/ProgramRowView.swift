@@ -313,7 +313,8 @@ struct ProgramRowView: View {
         .foregroundStyle(color)
         .padding(.horizontal, 7)
         .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(color.opacity(0.1)))
+        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(ThemePalette.softBackground(for: color)))
+        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(ThemePalette.softBorder(for: color), lineWidth: 0.75))
         .padding(.leading, 22)
     }
 
@@ -434,7 +435,7 @@ struct ProgramRowView: View {
 
     private var rowBackground: some View {
         RoundedRectangle(cornerRadius: 8, style: .continuous)
-            .fill(Color.primary.opacity(isExpanded || isSelected ? 0.06 : (isHovering ? 0.045 : 0)))
+            .fill(isExpanded || isSelected ? ThemePalette.rowActive : (isHovering ? ThemePalette.rowHover : .clear))
             .overlay {
                 RoundedRectangle(cornerRadius: 8, style: .continuous)
                     .stroke(strokeColor, lineWidth: 1)
@@ -442,8 +443,8 @@ struct ProgramRowView: View {
     }
 
     private var strokeColor: Color {
-        if isSelected { return Color.accentColor.opacity(0.55) }
-        return style.color.opacity(isExpanded ? 0.2 : 0)
+        if isSelected { return ThemePalette.accentSelectionStroke }
+        return isExpanded ? ThemePalette.softBorder(for: style.color) : .clear
     }
 
     /// Services have a scannable state spine. Commands use their spinner/result glyph only:

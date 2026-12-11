@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 import SwiftUI
 import BarbackCore
 
@@ -16,6 +17,8 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private var popover: NSPopover?
     private var panelModel: StatusPanelModel?
+    private var badgeOverlay: StatusBadgeOverlayView?
+    private var appearanceCancellable: AnyCancellable?
     /// So `refreshIcon` — called on every snapshot publish — can skip rebuilding an `NSImage`
     /// (one of the pricier Foundation/AppKit objects to construct) when the icon wouldn't
     /// actually change, which is most of the time (design.md §6.2, ex-F20).
@@ -37,6 +40,19 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         button.action = #selector(handleClick(_:))
         button.target = self
+        let overlay = StatusBadgeOverlayView()
+        overlay.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(overlay)
+        NSLayoutConstraint.activate([
+            overlay.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            overlay.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            overlay.topAnchor.constraint(equalTo: button.topAnchor),
+            overlay.bottomAnchor.constraint(equalTo: button.bottomAnchor)
+        ])
+        badgeOverlay = overlay
+        appearanceCancellable = AppearanceManager.shared.$preference.sink { [weak self] pref in
+            self?.popover?.appearance = pref.nsAppearance
+        }
         refreshIcon()
     }
 
@@ -108,68 +124,90 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
             return
         }
         lastIcon = state
-        statusItem.button?.image = Self.makeIcon(state, accessibilityDescription: summary)
+        statusItem.button?.image = Self.makeTemplateGlass(state, accessibilityDescription: summary)
+        badgeOverlay?.badge = state.badge
     }
 
-    private static func makeIcon(_ state: IconState, accessibilityDescription: String) -> NSImage? {
+    /// Always returns a template image so macOS inks the wineglass for the *menu bar's* own
+    /// wallpaper/appearance even when the user forces Barback into Light or Dark mode.
+    /// Colour badges (`.failure`, `.busy`) are drawn in `StatusBadgeOverlayView` above the
+    /// knocked-out corner, keeping the glass 100% immune to `NSApp.appearance` overrides.
+    private static func makeTemplateGlass(_ state: IconState, accessibilityDescription: String) -> NSImage? {
         guard let glass = NSImage(systemSymbolName: state.filled ? "wineglass.fill" : "wineglass",
                                   accessibilityDescription: accessibilityDescription) else { return nil }
         let dot: CGFloat = 6
         let size = NSSize(width: glass.size.width + 2, height: glass.size.height)
-        guard let badge = state.badge else {
-            // Keep identical width with and without a badge so neighbouring menu-bar items
-            // never shift horizontally when status changes.
-            let image = NSImage(size: size, flipped: false) { _ in
-                glass.draw(in: NSRect(origin: .zero, size: glass.size))
-                return true
-            }
-            image.isTemplate = true
-            image.accessibilityDescription = accessibilityDescription
-            return image
-        }
-
         let badgeRect = NSRect(x: size.width - dot, y: 0, width: dot, height: dot)
-        // A colour badge means the image can't be a template, so the glass has to be inked by
-        // hand. The handler runs at draw time with the button's appearance current, so
-        // `labelColor` resolves to the menu bar's light or dark ink, and AppKit re-runs it
-        // when that appearance changes.
-        let isTemplate = badge == .stopped
+
         let image = NSImage(size: size, flipped: false) { _ in
             let glassRect = NSRect(origin: .zero, size: glass.size)
             glass.draw(in: glassRect)
-            (isTemplate ? NSColor.black : NSColor.labelColor).set()
-            glassRect.fill(using: .sourceAtop)
+            if let badge = state.badge {
+                // Knock a gap around the badge so it reads as separate from the glass's foot.
+                NSGraphicsContext.current?.compositingOperation = .clear
+                NSBezierPath(ovalIn: badgeRect.insetBy(dx: -1.5, dy: -1.5)).fill()
+                NSGraphicsContext.current?.compositingOperation = .sourceOver
 
-            // Knock a gap around the badge so it reads as separate from the glass's foot.
-            NSGraphicsContext.current?.compositingOperation = .clear
-            NSBezierPath(ovalIn: badgeRect.insetBy(dx: -1.5, dy: -1.5)).fill()
-            NSGraphicsContext.current?.compositingOperation = .sourceOver
-
-            switch badge {
-            case .failure:
-                // Distinct warning triangle shape in addition to red colour so failures remain
-                // distinguishable from `.busy` without relying on hue alone.
-                NSColor.systemRed.setFill()
-                let triangle = NSBezierPath()
-                triangle.move(to: NSPoint(x: badgeRect.midX, y: badgeRect.maxY + 0.5))
-                triangle.line(to: NSPoint(x: badgeRect.maxX + 0.5, y: badgeRect.minY))
-                triangle.line(to: NSPoint(x: badgeRect.minX - 0.5, y: badgeRect.minY))
-                triangle.close()
-                triangle.fill()
-            case .busy:
-                NSColor.systemBlue.setFill()
-                NSBezierPath(ovalIn: badgeRect).fill()
-            case .stopped:
-                NSColor.black.setStroke()
-                let ring = NSBezierPath(ovalIn: badgeRect.insetBy(dx: 0.75, dy: 0.75))
-                ring.lineWidth = 1.5
-                ring.stroke()
+                if badge == .stopped {
+                    NSColor.black.setStroke()
+                    let ring = NSBezierPath(ovalIn: badgeRect.insetBy(dx: 0.75, dy: 0.75))
+                    ring.lineWidth = 1.5
+                    ring.stroke()
+                }
             }
             return true
         }
-        image.isTemplate = isTemplate
+        image.isTemplate = true
         image.accessibilityDescription = accessibilityDescription
         return image
+    }
+
+    /// Draws colour badges on top of the template status-bar image so the glass never has to
+    /// drop out of template rendering when `NSApp.appearance` is explicitly overridden.
+    private final class StatusBadgeOverlayView: NSView {
+        var badge: IconState.Badge? {
+            didSet {
+                if oldValue != badge { needsDisplay = true }
+            }
+        }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func draw(_ dirtyRect: NSRect) {
+            guard let badge, badge == .failure || badge == .busy,
+                  let button = superview as? NSStatusBarButton,
+                  let imageSize = button.image?.size else { return }
+
+            let dot: CGFloat = 6
+            let imageOriginX = round((bounds.width - imageSize.width) / 2)
+            let imageOriginY = round((bounds.height - imageSize.height) / 2)
+            // NSStatusBarButton is flipped (y increases downward), so the bottom-right corner
+            // of the unflipped image corresponds to maxY - dot in flipped coordinates.
+            let y = isFlipped ? (imageOriginY + imageSize.height - dot) : imageOriginY
+            let badgeRect = NSRect(x: imageOriginX + imageSize.width - dot, y: y, width: dot, height: dot)
+
+            switch badge {
+            case .failure:
+                ThemePalette.nsMenuBarFailure.setFill()
+                let triangle = NSBezierPath()
+                if isFlipped {
+                    triangle.move(to: NSPoint(x: badgeRect.midX, y: badgeRect.minY - 0.5))
+                    triangle.line(to: NSPoint(x: badgeRect.maxX + 0.5, y: badgeRect.maxY))
+                    triangle.line(to: NSPoint(x: badgeRect.minX - 0.5, y: badgeRect.maxY))
+                } else {
+                    triangle.move(to: NSPoint(x: badgeRect.midX, y: badgeRect.maxY + 0.5))
+                    triangle.line(to: NSPoint(x: badgeRect.maxX + 0.5, y: badgeRect.minY))
+                    triangle.line(to: NSPoint(x: badgeRect.minX - 0.5, y: badgeRect.minY))
+                }
+                triangle.close()
+                triangle.fill()
+            case .busy:
+                ThemePalette.nsMenuBarBusy.setFill()
+                NSBezierPath(ovalIn: badgeRect).fill()
+            case .stopped:
+                break
+            }
+        }
     }
 
     @objc private func handleClick(_ sender: NSStatusBarButton) {
@@ -204,6 +242,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
         let popover = NSPopover()
         popover.behavior = .transient
         popover.delegate = self
+        popover.appearance = AppearanceManager.shared.currentNSAppearance
         popover.contentViewController = NSHostingController(
             rootView: StatusPanelView(appState: appState, model: model)
         )

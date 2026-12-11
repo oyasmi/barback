@@ -10,14 +10,15 @@ enum StatusStyle {
 
     // MARK: - Palette
 
-    /// System colours, so the panel tracks light/dark mode and "increase contrast".
-    static let running = Color(nsColor: .systemGreen)
+    /// Semantic colours from `ThemePalette` (Barback Palette v2), calibrated independently for
+    /// Light, Dark, and Increase Contrast modes (>= 4.5:1 WCAG AA contrast).
+    static let running = ThemePalette.running
     /// Execution is transient work, distinct from a service's sustained green status.
-    static let executing = Color(nsColor: .systemBlue)
-    static let transitioning = Color(nsColor: .systemOrange)
-    static let failure = Color(nsColor: .systemRed)
-    static let active = Color(nsColor: .controlAccentColor)
-    static let neutral = Color(nsColor: .secondaryLabelColor)
+    static let executing = ThemePalette.executing
+    static let transitioning = ThemePalette.transitioning
+    static let failure = ThemePalette.failure
+    static let active = ThemePalette.accent
+    static let neutral = ThemePalette.neutral
 
     struct Presentation {
         var label: String

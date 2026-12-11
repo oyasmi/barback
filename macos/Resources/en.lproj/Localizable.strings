@@ -502,3 +502,9 @@
 "缩放" = "Zoom";
 "警告" = "Warning";
 "错误" = "Error";
+
+/* Appearance preferences. */
+"appearance.system" = "System";
+"外观" = "Appearance";
+"浅色" = "Light";
+"深色" = "Dark";

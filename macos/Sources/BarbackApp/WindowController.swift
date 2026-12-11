@@ -147,8 +147,8 @@ final class WindowController: NSObject, NSWindowDelegate {
     func showPreferencesWindow() {
         if preferencesWindow == nil {
             let view = PreferencesWindowView(appState: appState, onRelaunch: { [weak self] in self?.relaunchHandler?() })
-            let window = makeWindow(title: String(localized: "偏好设置"), size: NSSize(width: 480, height: 520), autosaveName: "barback.preferences", content: view)
-            window.minSize = NSSize(width: 460, height: 420)
+            let window = makeWindow(title: String(localized: "偏好设置"), size: NSSize(width: 500, height: 590), autosaveName: "barback.preferences", content: view)
+            window.minSize = NSSize(width: 460, height: 480)
             window.delegate = self
             preferencesWindow = window
         }

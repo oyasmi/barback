@@ -84,8 +84,8 @@ enum CommandHint {
     var tint: Color {
         switch self {
         case .shell: return .secondary
-        case .resolved: return .green
-        case .problem: return .orange
+        case .resolved: return ThemePalette.running
+        case .problem: return ThemePalette.transitioning
         }
     }
 
@@ -131,7 +131,7 @@ struct FormRow<Content: View>: View {
                 content
                 ForEach(messages, id: \.self) { message in
                     Label(message, systemImage: "exclamationmark.circle.fill")
-                        .font(.caption).foregroundStyle(.red)
+                        .font(.caption).foregroundStyle(ThemePalette.failure)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -151,8 +151,8 @@ struct ConfigSection<Content: View>: View {
             VStack(alignment: .leading, spacing: 14) { content }
                 .padding(16)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
-                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(Color.primary.opacity(0.06)))
+                .background(ThemePalette.detail, in: RoundedRectangle(cornerRadius: 10))
+                .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(ThemePalette.subtleBorder, lineWidth: 1))
         }
     }
 }
@@ -223,7 +223,7 @@ struct AdvancedGroup<Content: View>: View {
             HStack(spacing: 8) {
                 if hasError {
                     Image(systemName: "exclamationmark.triangle.fill")
-                        .foregroundStyle(.red)
+                        .foregroundStyle(ThemePalette.failure)
                         .imageScale(.small)
                 }
                 VStack(alignment: .leading, spacing: 1) {
@@ -239,7 +239,7 @@ struct AdvancedGroup<Content: View>: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 6)
                         .padding(.vertical, 2)
-                        .background(Color.secondary.opacity(0.12), in: Capsule())
+                        .background(ThemePalette.subtleTagFill, in: Capsule())
                 }
             }
             .padding(.vertical, 3)

@@ -142,7 +142,7 @@ struct ProgramFormView: View {
             .padding(.vertical, 10)
             .frame(maxWidth: 820)
             .frame(maxWidth: .infinity)
-            .background(Color.accentColor.opacity(0.06))
+            .background(ThemePalette.accentSoftFill)
     }
 
     private var footer: some View {
@@ -153,7 +153,7 @@ struct ProgramFormView: View {
                     .foregroundStyle(.secondary)
                 if index.count > 0 {
                     Label("有 \(index.count) 项需要修正", systemImage: "exclamationmark.circle.fill")
-                        .font(.caption).foregroundStyle(.red)
+                        .font(.caption).foregroundStyle(ThemePalette.failure)
                 }
             }
             Spacer(minLength: 8)
@@ -199,7 +199,8 @@ private struct StatusPill: View {
         }
         .padding(.horizontal, 9)
         .padding(.vertical, 4)
-        .background(style.isQuiet ? Color.primary.opacity(0.06) : style.color.opacity(0.12), in: Capsule())
+        .background(style.isQuiet ? ThemePalette.subtleTagFill : ThemePalette.softBackground(for: style.color), in: Capsule())
+        .overlay(Capsule().strokeBorder(style.isQuiet ? ThemePalette.hairline : ThemePalette.softBorder(for: style.color), lineWidth: 0.5))
         .fixedSize()
     }
 

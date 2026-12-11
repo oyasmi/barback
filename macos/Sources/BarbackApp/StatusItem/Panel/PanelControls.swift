@@ -55,8 +55,8 @@ struct PillButton: View {
             .foregroundStyle(ink)
             .frame(height: 21)
             .padding(.horizontal, 9)
-            .background(Capsule().fill(ink.opacity(fillOpacity)))
-            .overlay(Capsule().stroke(ink.opacity(strokeOpacity), lineWidth: 1))
+            .background(Capsule().fill(pillFill))
+            .overlay(Capsule().stroke(pillStroke, lineWidth: 1))
             .contentShape(Capsule())
         }
         .buttonStyle(.plain)
@@ -71,15 +71,16 @@ struct PillButton: View {
 
     private var ink: Color { isTinted ? tint : Color.secondary }
 
-    private var fillOpacity: Double {
-        guard isEnabled else { return 0.07 }
-        guard isTinted else { return 0.08 }
-        return isHovering ? 0.26 : 0.14
+    private var pillFill: Color {
+        guard isEnabled else { return ThemePalette.controlFill }
+        guard isTinted else { return ThemePalette.controlFill }
+        return isHovering ? tint.opacity(0.22) : ThemePalette.softBackground(for: tint)
     }
 
-    private var strokeOpacity: Double {
-        guard isEnabled else { return 0.12 }
-        return isTinted ? 0.22 : 0.16
+    private var pillStroke: Color {
+        guard isEnabled else { return ThemePalette.hairline }
+        guard isTinted else { return ThemePalette.subtleBorder }
+        return isHovering ? tint.opacity(0.55) : ThemePalette.softBorder(for: tint)
     }
 }
 
@@ -101,7 +102,7 @@ struct GlyphButton: View {
                 .frame(width: 22, height: 21)
                 .background(
                     RoundedRectangle(cornerRadius: 6, style: .continuous)
-                        .fill(Color.primary.opacity(isHovering && isEnabled ? 0.1 : 0))
+                        .fill(isHovering && isEnabled ? ThemePalette.controlHover : .clear)
                 )
                 .contentShape(Rectangle())
         }
@@ -145,7 +146,11 @@ struct DrawerButton: View {
             .padding(.horizontal, 6)
             .background(
                 RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(Color.primary.opacity(isHovering && isEnabled ? 0.09 : 0.045))
+                    .fill(isHovering && isEnabled ? ThemePalette.controlHover : ThemePalette.controlFill)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .strokeBorder(ThemePalette.hairline, lineWidth: 0.5)
             )
             .contentShape(Rectangle())
         }
@@ -191,8 +196,8 @@ struct SummaryChip: View {
             }
             .padding(.horizontal, 7)
             .padding(.vertical, 3)
-            .background(Capsule().fill(color.opacity(fillOpacity)))
-            .overlay(Capsule().stroke(color.opacity(isSelected ? 0.6 : 0), lineWidth: 1))
+            .background(Capsule().fill(chipFill))
+            .overlay(Capsule().stroke(chipStroke, lineWidth: 1))
             .opacity(isDimmed ? 0.55 : 1)
             .contentShape(Capsule())
         }
@@ -206,9 +211,14 @@ struct SummaryChip: View {
         .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
     }
 
-    private var fillOpacity: Double {
-        if isSelected { return 0.22 }
-        return isHovering && count > 0 ? 0.17 : 0.1
+    private var chipFill: Color {
+        if isSelected { return ThemePalette.softBackground(for: color, prominent: true) }
+        return isHovering && count > 0 ? color.opacity(0.18) : ThemePalette.softBackground(for: color)
+    }
+
+    private var chipStroke: Color {
+        if isSelected { return color.opacity(0.70) }
+        return ThemePalette.softBorder(for: color)
     }
 }
 
@@ -254,7 +264,8 @@ struct StateBadge: View {
             .foregroundStyle(quiet ? Color.secondary : color)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .background(Capsule().fill(quiet ? Color.primary.opacity(0.06) : color.opacity(0.13)))
+            .background(Capsule().fill(quiet ? ThemePalette.subtleTagFill : ThemePalette.softBackground(for: color)))
+            .overlay(Capsule().strokeBorder(quiet ? ThemePalette.hairline : ThemePalette.softBorder(for: color), lineWidth: 0.5))
             .fixedSize()
     }
 }
@@ -269,7 +280,7 @@ struct MetaTag: View {
             .foregroundStyle(.secondary)
             .padding(.horizontal, 5)
             .padding(.vertical, 1.5)
-            .background(Capsule().fill(Color.primary.opacity(0.06)))
+            .background(Capsule().fill(ThemePalette.subtleTagFill))
             .fixedSize()
     }
 }

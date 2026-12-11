@@ -57,7 +57,7 @@ struct ProgramFormBody: View {
                 .frame(maxWidth: .infinity)
             }
             .coordinateSpace(name: "configFormScroll")
-            .background(Color(nsColor: .windowBackgroundColor))
+            .background(ThemePalette.shell)
             .onPreferenceChange(ConfigScrollPositions.self) { positions in
                 guard trackingProgramId == program.id else { return }
                 let sorted = positions.sorted { $0.value < $1.value }
@@ -138,7 +138,7 @@ struct ProgramFormBody: View {
                     .configField(.command)
                 ForEach(index.messages(.command), id: \.self) { message in
                     Label(message, systemImage: "exclamationmark.circle.fill")
-                        .font(.caption).foregroundStyle(.red)
+                        .font(.caption).foregroundStyle(ThemePalette.failure)
                 }
                 if let hint, index.messages(.command).isEmpty {
                     Label(hint.text, systemImage: hint.symbol)
@@ -679,7 +679,7 @@ struct ExitCodesField: View {
             if !invalidTokens.isEmpty {
                 Text("已忽略无法识别的退出码：\(invalidTokens.joined(separator: ", "))")
                     .font(.caption)
-                    .foregroundStyle(.orange)
+                    .foregroundStyle(ThemePalette.transitioning)
             }
         }
         .onAppear { text = Self.format(program.exitCodes) }
@@ -800,13 +800,13 @@ struct EnvironmentEditor: View {
                 .frame(height: 120)
                 .scrollContentBackground(.hidden)
                 .padding(6)
-                .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
-                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(Color.secondary.opacity(0.2)))
+                .background(ThemePalette.logBackground, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ThemePalette.subtleBorder))
                 .configField(.environment)
                 .accessibilityLabel("环境变量，每行一个 KEY=VALUE")
             ForEach(messages, id: \.self) { message in
                 Label(message, systemImage: "exclamationmark.circle.fill")
-                    .font(.caption).foregroundStyle(.red)
+                    .font(.caption).foregroundStyle(ThemePalette.failure)
             }
             Text("每行一个 KEY=VALUE，覆盖登录环境中的同名变量。变量名前加 * 标记敏感值，导出时打码。")
                 .font(.caption).foregroundStyle(.secondary)

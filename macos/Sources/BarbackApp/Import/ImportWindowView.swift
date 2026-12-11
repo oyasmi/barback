@@ -19,14 +19,17 @@ struct ImportWindowView: View {
                 .font(.system(.body, design: .monospaced))
                 .autocorrectionDisabled(true)
                 .frame(minHeight: 140)
-                .border(Color.secondary.opacity(0.3))
+                .scrollContentBackground(.hidden)
+                .padding(6)
+                .background(ThemePalette.logBackground, in: RoundedRectangle(cornerRadius: 6))
+                .overlay(RoundedRectangle(cornerRadius: 6).strokeBorder(ThemePalette.subtleBorder))
             HStack {
                 Button("解析") { parse() }
                     .disabled(rawText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || isImporting)
                 if hasParsed && previews.isEmpty {
                     Text("未找到有效的 `[program:x]` 配置段")
                         .font(.caption)
-                        .foregroundStyle(.orange)
+                        .foregroundStyle(ThemePalette.transitioning)
                 }
                 Spacer()
                 if !previews.isEmpty {
@@ -71,7 +74,7 @@ struct ImportWindowView: View {
             Text("autorestart: \(preview.program.autorestart.rawValue) · stopSignal: \(preview.program.stopSignal)").font(.caption)
             if !preview.unmapped.isEmpty {
                 Text(String(localized: "无法映射：") + preview.unmapped.map { "\($0.key)(\($0.reason))" }.joined(separator: ", "))
-                    .font(.caption).foregroundStyle(.orange)
+                    .font(.caption).foregroundStyle(ThemePalette.transitioning)
             }
         }
         .padding(.vertical, 4)

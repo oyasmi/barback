@@ -24,6 +24,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         Preferences.registerDefaults()
+        // Apply stored Light/Dark/System appearance before any alert or onboarding window opens.
+        AppearanceManager.shared.start()
         do {
             try AppPaths.ensureDirectoriesExist()
             store = try Store(dbPath: AppPaths.dbPath, backupsDir: AppPaths.backupsDir)
