@@ -38,8 +38,8 @@ final class LogTailModel: ObservableObject {
     private var filterCache: (revision: Int, query: String, text: String, count: Int)?
     private let reader: FileReader
 
-    static let maxBytes: Int64 = 2 * 1024 * 1024
-    static let maxLines = 5000
+    nonisolated static let maxBytes: Int64 = 2 * 1024 * 1024
+    nonisolated static let maxLines = 5000
     /// Old lines are dropped in batches of this many, so the text view rebuilds once per batch
     /// instead of on every line once the limit is reached — everything else is an append.
     static let trimBatch = 500
