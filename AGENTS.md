@@ -22,7 +22,7 @@ barback/
 ├── Makefile                # Compatibility forwarder to macos/Makefile
 ├── README.md / README.en.md
 ├── .github/workflows/      # Independent CI & release pipelines
-│   ├── ci.yml              # macOS CI (check-strings, swift build, swift test)
+│   ├── ci.yml              # macOS CI (check-strings, swift build -c release, swift test)
 │   ├── windows.yml         # Windows CI (build, test, x64/arm64 MSIX & Portable)
 │   └── release.yml         # macOS GitHub Release on v* tag / workflow_dispatch
 ├── macos/                  # Native macOS app (Swift 6, AppKit/SwiftUI, SQLite)
@@ -186,7 +186,7 @@ Key Windows docs: `windows/README.md`, `windows/docs/design.md`, `windows/docs/u
 
 ## CI, Versioning & Releases
 
-- **macOS CI** (`.github/workflows/ci.yml`): runs on `macos-14` (`Scripts/check-strings.py`, `swift build`, `swift test`).
+- **macOS CI** (`.github/workflows/ci.yml`): runs on `macos-15` (`Scripts/check-strings.py`, `swift build -c release`, `swift test`).
 - **Windows CI** (`.github/workflows/windows.yml`): runs on `windows-2025` when `windows/**` changes (`build.ps1`, `test.ps1`, plus `x64` & `arm64` MSIX and Portable ZIP packaging).
 - **Release** (`.github/workflows/release.yml`): triggered by `v*` tag push or `workflow_dispatch`. Validates that tag `v<version>` matches `macos/Resources/Info.plist` `CFBundleShortVersionString`, builds/verifies macOS `arm64` `.dmg` & `.zip`, generates `SHA256SUMS.txt`, and publishes the GitHub Release.
 

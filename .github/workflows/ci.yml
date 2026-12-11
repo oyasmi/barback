@@ -7,10 +7,8 @@ on:
 
 jobs:
   build-and-test:
-    # Darwin-only project (AppKit, posix_spawn/proc_pidinfo, ServiceManagement) — needs a
-    # real macOS runner, not a Swift toolchain container (design.md targets macOS 13+
-    # Apple Silicon; GitHub's macos-14 runners are arm64).
-    runs-on: macos-14
+    # Match the Apple Silicon runner used by the release workflow.
+    runs-on: macos-15
     defaults:
       run:
         working-directory: macos
@@ -24,8 +22,8 @@ jobs:
         # Every Chinese UI string needs its en.lproj entry (macos/docs/design.md §6.7).
         run: Scripts/check-strings.py
 
-      - name: swift build
-        run: swift build
+      - name: swift build (Release)
+        run: swift build -c release
 
       - name: swift test
         # CoreTests is pure unit tests; ProcessTests/IntegrationTests spawn real processes
