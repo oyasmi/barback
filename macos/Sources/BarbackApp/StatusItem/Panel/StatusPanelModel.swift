@@ -525,10 +525,6 @@ final class StatusPanelModel: ObservableObject {
 
     // MARK: - Windows
 
-    func dismissRecoveryNotice() {
-        appState.supervisor.dismissRecoveryNotice()
-    }
-
     func openConfig(selecting id: Int64? = nil) {
         close()
         windowController?.showConfigWindow(selecting: id)

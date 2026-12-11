@@ -153,42 +153,12 @@ public enum LogManager {
         if fds.errFD != fds.outFD { close(fds.errFD) }
     }
 
-    private static func writeSeparatorLine(fd: Int32, name: String, pid: Int32? = nil) {
+    private static func writeSeparatorLine(fd: Int32, name: String) {
         let timestamp = Date().formatted(.iso8601)
-        var line = "\n----- \(timestamp) start \(name)"
-        if let pid { line += " pid=\(pid)" }
-        line += " -----\n"
+        let line = "\n----- \(timestamp) start \(name) -----\n"
         line.withCString { cstr in
             _ = write(fd, cstr, strlen(cstr))
         }
-    }
-
-    /// Rename-based rotation for `.onRestart` before a new process opens the log file:
-    /// avoids copying multi-megabyte logs when no live fd needs to stay attached to the inode.
-    public static func rotateByRename(path: String, backups: Int) throws -> Bool {
-        var st = stat()
-        guard Darwin.fstatat(AT_FDCWD, path, &st, 0) == 0, st.st_size > 0 else { return false }
-        let fm = FileManager.default
-        if backups > 0 {
-            var isDir: ObjCBool = false
-            let firstBackup = "\(path).1"
-            if fm.fileExists(atPath: firstBackup, isDirectory: &isDir), isDir.boolValue {
-                throw LogManagerError.rotationFailed(String(localized: "备份 \(path).1 失败：\(String(cString: strerror(EISDIR)))"))
-            }
-            shiftBackups(path: path, backups: backups, fm: fm)
-            do {
-                try fm.moveItem(atPath: path, toPath: firstBackup)
-            } catch {
-                throw LogManagerError.rotationFailed(String(localized: "备份 \(path).1 失败：\(error.localizedDescription)"))
-            }
-        } else {
-            do {
-                try fm.removeItem(atPath: path)
-            } catch {
-                throw LogManagerError.rotationFailed(String(localized: "截断 \(path) 失败：errno=\(errno)"))
-            }
-        }
-        return true
     }
 
     private static func shiftBackups(path: String, backups: Int, fm: FileManager) {
@@ -214,13 +184,12 @@ public enum LogManager {
 
     /// Copy-then-truncate rotation (design.md D-7): only way to keep the child's fd valid
     /// since it holds the file open via O_APPEND on the original inode.
-    /// `force` rotates regardless of size — used when a live file must be rotated on demand.
-    public static func rotateIfNeeded(path: String, maxBytes: Int64, backups: Int, force: Bool = false) throws -> Bool {
-        guard force || maxBytes > 0 else { return false }
+    public static func rotateIfNeeded(path: String, maxBytes: Int64, backups: Int) throws -> Bool {
+        guard maxBytes > 0 else { return false }
         var st = stat()
         guard Darwin.fstatat(AT_FDCWD, path, &st, 0) == 0 else { return false }
         let size = Int64(st.st_size)
-        guard force ? size > 0 : size >= maxBytes else { return false }
+        guard size >= maxBytes else { return false }
 
         let fm = FileManager.default
         if backups > 0 {

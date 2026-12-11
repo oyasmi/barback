@@ -53,9 +53,6 @@ cp Resources/AppIcon.icns "$APP_BUNDLE/Contents/Resources/AppIcon.icns"
 for lproj in Resources/*.lproj; do
   [ -d "$lproj" ] && cp -R "$lproj" "$APP_BUNDLE/Contents/Resources/"
 done
-if [ -d Resources/Assets.xcassets ]; then
-  cp -R Resources/Assets.xcassets "$APP_BUNDLE/Contents/Resources/"
-fi
 
 # Apple Silicon's kernel enforces that every executed Mach-O carry a signature — even an
 # ad-hoc one (`-s -`). Without this the bundle launches to "app is damaged or incomplete"

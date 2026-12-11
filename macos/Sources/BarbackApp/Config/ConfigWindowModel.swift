@@ -384,7 +384,7 @@ final class ConfigWindowModel: ObservableObject {
         if draft.id != 0 {
             names.remove(appState.program(id: draft.id)?.program.name ?? "")
         }
-        let pathEnv = draft.environment["PATH"]?.value ?? basePath
+        let pathEnv = draft.environment["PATH"] ?? basePath
         errors = ProgramValidator.validate(draft, existingNames: names, pathEnv: pathEnv)
     }
 

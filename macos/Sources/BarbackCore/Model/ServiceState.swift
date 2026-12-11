@@ -16,18 +16,6 @@ public enum ServiceState: String, Codable, Sendable, Equatable {
         case .stopped, .exited, .fatal: return false
         }
     }
-
-    public var displayText: String {
-        switch self {
-        case .stopped: return String(localized: "已停止")
-        case .starting: return String(localized: "启动中")
-        case .running: return String(localized: "运行中")
-        case .backoff: return String(localized: "重试中")
-        case .stopping: return String(localized: "停止中")
-        case .exited: return String(localized: "已退出")
-        case .fatal: return String(localized: "启动失败")
-        }
-    }
 }
 
 /// One-shot command lifecycle states (design.md §3.4).

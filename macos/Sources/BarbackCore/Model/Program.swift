@@ -13,17 +13,11 @@ public enum AutoRestartPolicy: String, Codable, Sendable {
 
 public enum LogRotatePolicy: String, Codable, Sendable {
     case size
-    case onRestart
     case never
-}
 
-public struct EnvVar: Codable, Sendable, Equatable {
-    public var value: String
-    public var sensitive: Bool
-
-    public init(value: String, sensitive: Bool = false) {
-        self.value = value
-        self.sensitive = sensitive
+    public init(from decoder: Decoder) throws {
+        let raw = try decoder.singleValueContainer().decode(String.self)
+        self = LogRotatePolicy(rawValue: raw) ?? .size
     }
 }
 
@@ -37,7 +31,7 @@ public struct Program: Codable, Sendable, Equatable, Identifiable {
     public var command: String
     public var useShell: Bool
     public var directory: String?
-    public var environment: [String: EnvVar]
+    public var environment: [String: String]
     public var groupName: String?
     public var priority: Int
     public var notes: String?
@@ -89,7 +83,7 @@ public struct Program: Codable, Sendable, Equatable, Identifiable {
         command: String,
         useShell: Bool = false,
         directory: String? = nil,
-        environment: [String: EnvVar] = [:],
+        environment: [String: String] = [:],
         groupName: String? = nil,
         priority: Int = 100,
         notes: String? = nil,
@@ -224,8 +218,6 @@ public enum ProgramValidationError: Error, LocalizedError, Sendable, Equatable {
 }
 
 public enum ProgramValidator {
-    public static let namePattern = "^[A-Za-z0-9._-]{1,64}$"
-
     public static func validateName(_ name: String) -> Bool {
         let bytes = name.utf8
         guard (1...64).contains(bytes.count) else { return false }

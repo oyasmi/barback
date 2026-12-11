@@ -32,12 +32,17 @@ struct PreferencesWindowView: View {
         Form {
             Section {
                 LabeledContent("外观") {
-                    AppearancePicker(
-                        selection: Binding(
-                            get: { appearanceManager.preference },
-                            set: { appearanceManager.set($0) }
-                        )
-                    )
+                    Picker("", selection: Binding(
+                        get: { appearanceManager.preference },
+                        set: { appearanceManager.set($0) }
+                    )) {
+                        ForEach(AppAppearance.allCases) { option in
+                            Text(option.title).tag(option)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    .frame(width: 210)
                 }
                 LabeledContent("语言") {
                     Picker("", selection: $language) {
@@ -205,162 +210,4 @@ struct PreferencesWindowView: View {
         formatter.dateFormat = "HH:mm"
         return formatter
     }()
-}
-
-// MARK: - Three-state Appearance Picker
-
-/// Miniature window-preview radio selector (System / Light / Dark), matching native macOS
-/// System Settings. Pure SwiftUI vector shapes keep rendering crisp at every Retina scale.
-private struct AppearancePicker: View {
-    @Binding var selection: AppAppearance
-
-    var body: some View {
-        HStack(spacing: 12) {
-            ForEach(AppAppearance.allCases) { option in
-                AppearanceOptionCard(option: option, isSelected: selection == option) {
-                    selection = option
-                }
-            }
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel(String(localized: "外观"))
-    }
-}
-
-private struct AppearanceOptionCard: View {
-    let option: AppAppearance
-    let isSelected: Bool
-    let action: () -> Void
-
-    @State private var isHovering = false
-
-    var body: some View {
-        Button(action: action) {
-            VStack(spacing: 5) {
-                thumbnail
-                    .frame(width: 74, height: 48)
-                    .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 7, style: .continuous)
-                            .strokeBorder(
-                                isSelected ? Color.accentColor : (isHovering ? ThemePalette.strongBorder : ThemePalette.subtleBorder),
-                                lineWidth: isSelected ? 2 : 1
-                            )
-                    )
-                    .padding(2)
-                    .overlay(
-                        RoundedRectangle(cornerRadius: 9, style: .continuous)
-                            .strokeBorder(isSelected ? Color.accentColor.opacity(0.35) : .clear, lineWidth: 1.5)
-                    )
-                Text(option.title)
-                    .font(.system(size: 11, weight: isSelected ? .semibold : .regular))
-                    .foregroundStyle(isSelected ? .primary : .secondary)
-                    .lineLimit(1)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .onHover { isHovering = $0 }
-        .animation(.easeOut(duration: 0.14), value: isSelected)
-        .animation(.easeOut(duration: 0.14), value: isHovering)
-        .accessibilityLabel(option.title)
-        .accessibilityAddTraits(isSelected ? [.isButton, .isSelected] : [.isButton])
-    }
-
-    @ViewBuilder
-    private var thumbnail: some View {
-        switch option {
-        case .light:
-            MiniWindowPreview(isDark: false)
-        case .dark:
-            MiniWindowPreview(isDark: true)
-        case .system:
-            GeometryReader { geo in
-                ZStack {
-                    MiniWindowPreview(isDark: false)
-                        .mask(
-                            HStack(spacing: 0) {
-                                Rectangle().frame(width: geo.size.width / 2)
-                                Spacer(minLength: 0)
-                            }
-                        )
-                    MiniWindowPreview(isDark: true)
-                        .mask(
-                            HStack(spacing: 0) {
-                                Spacer(minLength: 0)
-                                Rectangle().frame(width: geo.size.width / 2)
-                            }
-                        )
-                    Rectangle()
-                        .fill(Color.black.opacity(0.22))
-                        .frame(width: 1)
-                }
-            }
-        }
-    }
-}
-
-private struct MiniWindowPreview: View {
-    let isDark: Bool
-
-    private var shellColor: Color { Color(nsColor: ThemePalette.srgb(isDark ? 0x18191D : 0xECEEF2)) }
-    private var surfaceColor: Color { Color(nsColor: ThemePalette.srgb(isDark ? 0x1F2127 : 0xFFFFFF)) }
-    private var barColor: Color { Color(nsColor: ThemePalette.srgb(isDark ? 0x252830 : 0xF7F8FA)) }
-    private var lineColor: Color { Color(nsColor: ThemePalette.srgb(isDark ? 0x353945 : 0xE2E6EE)) }
-    private var primaryPill: Color { Color(nsColor: ThemePalette.srgb(isDark ? 0xCFD5E2 : 0x3A404D)) }
-    private var secondaryPill: Color { Color(nsColor: ThemePalette.srgb(isDark ? 0x5B6273 : 0xB5BDCB)) }
-    private var statusDot: Color { Color(nsColor: ThemePalette.srgb(isDark ? 0x4ADE97 : 0x157347)) }
-    private var accentDot: Color { Color(nsColor: ThemePalette.srgb(isDark ? 0x60B5FF : 0x0B66C3)) }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack(spacing: 2.5) {
-                Circle().fill(Color(nsColor: ThemePalette.srgb(0xFF5F57))).frame(width: 4, height: 4)
-                Circle().fill(Color(nsColor: ThemePalette.srgb(0xFEBC2E))).frame(width: 4, height: 4)
-                Circle().fill(Color(nsColor: ThemePalette.srgb(0x28C840))).frame(width: 4, height: 4)
-                Spacer(minLength: 0)
-            }
-            .padding(.horizontal, 5)
-            .frame(height: 11)
-            .background(barColor)
-
-            Rectangle().fill(lineColor).frame(height: 0.5)
-
-            HStack(spacing: 0) {
-                VStack(alignment: .leading, spacing: 3.5) {
-                    RoundedRectangle(cornerRadius: 1.5).fill(secondaryPill).frame(width: 12, height: 2.5)
-                    RoundedRectangle(cornerRadius: 1.5).fill(secondaryPill.opacity(0.6)).frame(width: 10, height: 2.5)
-                    Spacer(minLength: 0)
-                }
-                .padding(.top, 5)
-                .padding(.horizontal, 4)
-                .frame(width: 20)
-                .background(shellColor)
-
-                Rectangle().fill(lineColor).frame(width: 0.5)
-
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 3) {
-                        Circle().fill(statusDot).frame(width: 4, height: 4)
-                        RoundedRectangle(cornerRadius: 1.5).fill(primaryPill).frame(width: 22, height: 3)
-                        Spacer(minLength: 0)
-                    }
-                    HStack(spacing: 3) {
-                        Circle().fill(accentDot).frame(width: 4, height: 4)
-                        RoundedRectangle(cornerRadius: 1.5).fill(secondaryPill).frame(width: 16, height: 3)
-                        Spacer(minLength: 0)
-                    }
-                    HStack(spacing: 3) {
-                        Circle().fill(secondaryPill).frame(width: 4, height: 4)
-                        RoundedRectangle(cornerRadius: 1.5).fill(secondaryPill.opacity(0.7)).frame(width: 19, height: 3)
-                        Spacer(minLength: 0)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .padding(5)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(surfaceColor)
-            }
-        }
-    }
 }

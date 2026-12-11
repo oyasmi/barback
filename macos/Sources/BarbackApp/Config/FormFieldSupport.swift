@@ -54,8 +54,6 @@ struct FieldErrorIndex {
     func hasError(in fields: [FormField]) -> Bool {
         fields.contains { byField[$0] != nil }
     }
-
-    var isEmpty: Bool { byField.isEmpty }
 }
 
 /// What the live command check found. Surfaced under the command field so a typo is

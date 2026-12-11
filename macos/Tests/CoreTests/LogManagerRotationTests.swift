@@ -23,19 +23,6 @@ struct LogManagerRotationTests {
         #expect(try LogManager.rotateIfNeeded(path: path, maxBytes: 1, backups: 1) == false)
     }
 
-    @Test func forceRotatesANonEmptyFileAndSkipsAnEmptyOne() throws {
-        let dir = try scratch()
-        let empty = dir.appendingPathComponent("empty.log").path
-        FileManager.default.createFile(atPath: empty, contents: nil)
-        #expect(try LogManager.rotateIfNeeded(path: empty, maxBytes: 1000, backups: 1, force: true) == false)
-
-        let path = dir.appendingPathComponent("svc.log").path
-        try Data("BEFORE".utf8).write(to: URL(fileURLWithPath: path))
-        #expect(try LogManager.rotateIfNeeded(path: path, maxBytes: 1000, backups: 1, force: true) == true)
-        #expect(try String(contentsOfFile: path + ".1") == "BEFORE")
-        #expect(try String(contentsOfFile: path).contains("rotated"))
-    }
-
     @Test func sizeRotationShiftsTheBackupChainAndDropsTheOldest() throws {
         let dir = try scratch()
         let path = dir.appendingPathComponent("svc.log").path
@@ -84,13 +71,5 @@ struct LogManagerRotationTests {
         #expect(live.contains("AFTER"))
         #expect(!live.contains("BEFORE"))
         #expect(try String(contentsOfFile: path + ".1") == "BEFORE\n")
-    }
-
-    @Test func rotateByRenameMovesExistingFileWithoutCopying() throws {
-        let path = try scratch().appendingPathComponent("svc.log").path
-        try Data("RESTARTED".utf8).write(to: URL(fileURLWithPath: path))
-        #expect(try LogManager.rotateByRename(path: path, backups: 2) == true)
-        #expect(!FileManager.default.fileExists(atPath: path))
-        #expect(try String(contentsOfFile: path + ".1") == "RESTARTED")
     }
 }

@@ -226,34 +226,28 @@ struct SupervisorTests {
 
     // MARK: - Crash recovery (requirements.md A5)
 
-    @Test func relaunchAdoptsTheSurvivingProcess() throws {
+    @Test func relaunchCleansUpResidualProcessAndRelaunchesCleanly() throws {
         let first = try SupervisorHarness()
-        // Registered before anything can fail, so a blown assertion can't leave `sleep 30`
-        // running. `defer`s unwind last-in-first-out, so the adopting instance tidies up first.
         defer { first.cleanup() }
-        let id = try first.insert(.longRunningService(name: "svc-adopt"))
+        var program = Program.longRunningService(name: "svc-residual")
+        program.autostart = true
+        let id = try first.insert(program)
         first.bootstrapAndSettle()
-        first.supervisor.start(id: id)
         #expect(first.waitForService(id, .running))
         let originalPid = try #require(first.pid(id))
 
-        // No stop, no termination handshake — exactly what `kill -9` on Barback itself leaves
-        // behind: a live child and a `live` row describing it.
+        // Simulate a `kill -9` on Barback: live child + live row left behind.
         let second = try first.relaunch()
         defer { second.cleanup() }
         second.bootstrapAndSettle()
 
-        #expect(second.waitForService(id, .running))
-        #expect(second.pid(id) == originalPid, "the survivor must be adopted, not respawned")
-        #expect(second.snapshot()?.recoveredCount == 1)
-
-        second.supervisor.dismissRecoveryNotice()
-        #expect(second.waitForRecoveryNoticeCleared())
-
-        // And the adopted process is genuinely under the new instance's control.
-        second.supervisor.stop(id: id)
-        #expect(second.waitForService(id, .stopped, timeout: 15))
+        // The residual process from the crashed instance is terminated and replaced by a
+        // fresh direct child so there are never duplicate instances or un-waitable orphans.
         #expect(second.waitForExit(pid: originalPid))
+        #expect(second.waitForService(id, .running, timeout: 10))
+        let replacementPid = try #require(second.pid(id))
+        #expect(replacementPid != originalPid)
+        #expect(second.runs(id).contains { $0.outcome == .unknown })
     }
 
     /// The other half of §3.7: the recorded pid is gone by the time Barback comes back. The
@@ -285,7 +279,6 @@ struct SupervisorTests {
 
         harness.bootstrapAndSettle()
 
-        #expect(harness.snapshot()?.recoveredCount == 0, "a dead pid is not something to adopt")
         #expect(harness.waitForService(id, .running, timeout: 10))
         #expect(harness.pid(id) != dead.pid)
 

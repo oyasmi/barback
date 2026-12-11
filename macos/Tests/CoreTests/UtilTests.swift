@@ -19,56 +19,6 @@ struct ShellLexerTests {
     }
 }
 
-struct SupervisorImporterTests {
-    @Test func parsesBasicProgramSection() {
-        let ini = """
-        [program:nslocal]
-        command=/usr/local/bin/nslocal -c /etc/nslocal.conf
-        directory=/Users/oyasmi
-        autostart=true
-        autorestart=unexpected
-        startsecs=5
-        startretries=3
-        stopsignal=TERM
-        stopasgroup=true
-        killasgroup=true
-        stdout_logfile=/var/log/nslocal.log
-        redirect_stderr=true
-        """
-        let previews = SupervisorImporter.parse(ini)
-        #expect(previews.count == 1)
-        let p = previews[0].program
-        #expect(p.name == "nslocal")
-        #expect(p.autostart == false) // always forced off on import
-        #expect(p.autorestart == .unexpected)
-        #expect(p.stopAsGroup == true)
-        #expect(p.logMergeStderr == true)
-    }
-
-    @Test func shCPrefixEnablesUseShell() {
-        let ini = """
-        [program:job]
-        command=sh -c 'foo ; bar'
-        """
-        let previews = SupervisorImporter.parse(ini)
-        #expect(previews[0].program.useShell == true)
-        #expect(previews[0].program.command == "foo ; bar")
-    }
-
-    @Test func unmappedFieldsAreReported() {
-        let ini = """
-        [program:job]
-        command=/bin/true
-        user=nobody
-        numprocs=2
-        """
-        let previews = SupervisorImporter.parse(ini)
-        let keys = Set(previews[0].unmapped.map(\.key))
-        #expect(keys.contains("user"))
-        #expect(keys.contains("numprocs"))
-    }
-}
-
 struct ProgramValidatorTests {
     @Test func validatesCronOnlyForOneshots() {
         var p = Program(name: "job", kind: .oneshot, command: "/usr/bin/true", cronExpression: "bad cron")
@@ -197,70 +147,6 @@ struct ShellLexerEdgeTests {
         #expect(try ShellLexer.tokenize("a''b") == ["ab"])
         #expect(try ShellLexer.tokenize("'a b'c") == ["a bc"])
         #expect(try ShellLexer.tokenize("a\nb") == ["a", "b"])
-    }
-}
-
-struct SupervisorImporterEdgeTests {
-    @Test func commentsContinuationsAndNonProgramSections() {
-        let ini = """
-        ; comment
-        # comment
-        [group:ignored]
-        programs=job
-        [program:job]
-        command=/bin/echo
-          hello
-        autostart=true
-        """
-        let preview = SupervisorImporter.parse(ini)
-        #expect(preview.count == 1)
-        #expect(preview[0].program.command == "/bin/echo\nhello")
-        #expect(preview[0].program.autostart == false)
-        #expect(preview[0].program.startSeconds == 1)
-        #expect(preview[0].program.stopAsGroup == true)
-    }
-
-    @Test func logTargetsByteSizesAndExplicitStopFlagsKeepSupervisorMeaning() {
-        let ini = """
-        [program:logs]
-        command=/bin/sh -c "echo hi"
-        autorestart=FALSE
-        stdout_logfile=NONE
-        stderr_logfile=/var/log/err.log
-        redirect_stderr=true
-        stdout_logfile_maxbytes=5MB
-        stopasgroup=false
-        killasgroup=false
-        environment=FOO="bar baz",BAZ=qux
-        [program:auto]
-        command=/bin/true
-        stdout_logfile=auto
-        stderr_logfile=NONE
-        stdout_logfile_maxbytes=9223372036854775807GB
-        """
-        let logs = SupervisorImporter.parse(ini)[0].program
-        #expect(logs.useShell == true)
-        #expect(logs.command == "echo hi")
-        #expect(logs.autorestart == .never)
-        #expect(logs.logPath == "/dev/null")
-        #expect(logs.logMergeStderr == true)
-        #expect(logs.logStderrPath == nil)
-        #expect(logs.logMaxBytes == 5 * 1024 * 1024)
-        #expect(logs.stopAsGroup == false)
-        #expect(logs.killAsGroup == false)
-        #expect(logs.environment["FOO"]?.value == "bar baz")
-        #expect(logs.environment["BAZ"]?.value == "qux")
-        let auto = SupervisorImporter.parse(ini)[1].program
-        #expect(auto.logPath == nil)
-        #expect(auto.logStderrPath == "/dev/null")
-        #expect(auto.logMaxBytes == 10_485_760)
-    }
-
-    @Test func namesAreSanitizedToTheProgramPattern() {
-        #expect(SupervisorImporter.parse("[program:My App!]\ncommand=/bin/true")[0].program.name == "MyApp")
-        #expect(SupervisorImporter.parse("[program:服务]\ncommand=/bin/true")[0].program.name == "imported")
-        let long = String(repeating: "a", count: 70)
-        #expect(SupervisorImporter.parse("[program:\(long)]\ncommand=/bin/true")[0].program.name.count == 64)
     }
 }
 

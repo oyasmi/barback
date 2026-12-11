@@ -162,10 +162,6 @@ final class LogTailModel: ObservableObject {
         return (start, delta)
     }
 
-    func displayText(matching query: String) -> String {
-        filteredResult(matching: query).text
-    }
-
     private func apply(_ update: FileReader.Update) {
         switch update {
         case .replace(let newLines, let newPartial, let available, let truncated, let size):

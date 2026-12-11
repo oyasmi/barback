@@ -7,10 +7,10 @@ enum AppMenuBuilder {
     /// A programmatically launched app has no nib-provided menus. Install File, Edit (including
     /// Find), and Window menus so standard macOS shortcuts (⌘W, ⌘F, ⌘G, ⌘M, ⌘C/V/Z) work
     /// in every window.
-    static func buildMainMenu(appState: AppState, windowController: WindowController) -> NSMenu {
+    static func buildMainMenu(windowController: WindowController) -> NSMenu {
         let menu = NSMenu()
         let appItem = NSMenuItem(title: "Barback", action: nil, keyEquivalent: "")
-        appItem.submenu = build(appState: appState, windowController: windowController)
+        appItem.submenu = build(windowController: windowController)
         menu.addItem(appItem)
 
         let fileMenu = NSMenu(title: String(localized: "文件"))
@@ -80,7 +80,7 @@ enum AppMenuBuilder {
         return menu
     }
 
-    static func build(appState: AppState, windowController: WindowController?) -> NSMenu {
+    static func build(windowController: WindowController?) -> NSMenu {
         menu(from: entries(windowController: windowController))
     }
 
@@ -124,7 +124,6 @@ enum AppMenuBuilder {
             .toggle(title: String(localized: "开机自动启动"),
                     isOn: { LoginItemManager.isRegistered },
                     handler: { LoginItemManager.setEnabled(!LoginItemManager.isRegistered) }),
-            .action(title: String(localized: "从 supervisor 粘贴导入"), handler: { windowController?.showImportWindow() }),
             .separator,
             .action(title: String(localized: "导出诊断包"), handler: { windowController?.exportDiagnostics() }),
             .separator,

@@ -3,5 +3,6 @@
  Chinese text, so only keys that are not Chinese themselves need an entry here.
 */
 
+"appearance.system" = "跟随系统";
 "kind.oneshot" = "一次性命令";
 "kind.service" = "服务";

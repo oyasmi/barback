@@ -6,7 +6,6 @@ import BarbackCore
 struct ConfigSidebarView: View {
     @ObservedObject var model: ConfigWindowModel
     @ObservedObject var appState: AppState
-    let onImport: () -> Void
     let onShowLog: (Int64) -> Void
     let onShowHistory: (Int64) -> Void
 
@@ -88,15 +87,13 @@ struct ConfigSidebarView: View {
                         .keyboardShortcut("n", modifiers: .command)
                     Button("新建一次性命令") { model.attempt(.create(.oneshot)) }
                         .keyboardShortcut("n", modifiers: [.command, .shift])
-                    Divider()
-                    Button("从 supervisor 粘贴导入…") { onImport() }
                 } label: {
                     Image(systemName: "plus")
                 }
                 .menuStyle(.borderlessButton)
                 .fixedSize()
                 .accessibilityLabel("添加程序")
-                .help("新建程序或导入")
+                .help("新建程序")
             }
             HStack(spacing: 6) {
                 Image(systemName: "magnifyingglass").foregroundStyle(.secondary)

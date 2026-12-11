@@ -5,11 +5,10 @@ public enum SQLiteError: Error, LocalizedError, Equatable {
     case openFailed(String)
     case prepareFailed(String)
     case stepFailed(String)
-    case bindFailed(String)
 
     public var errorDescription: String? {
         switch self {
-        case .openFailed(let m), .prepareFailed(let m), .stepFailed(let m), .bindFailed(let m):
+        case .openFailed(let m), .prepareFailed(let m), .stepFailed(let m):
             return m
         }
     }
@@ -39,9 +38,6 @@ public final class SQLiteStatement {
     public func bindOptional(_ index: Int32, _ value: Int64?) {
         if let value { bind(index, value) } else { bindNull(index) }
     }
-    public func bindOptional(_ index: Int32, _ value: Int?) {
-        if let value { bind(index, value) } else { bindNull(index) }
-    }
     public func bindOptional(_ index: Int32, _ value: Int32?) {
         if let value { bind(index, Int64(value)) } else { bindNull(index) }
     }
@@ -68,8 +64,6 @@ public final class SQLiteStatement {
         _ = try step()
     }
 
-    public func reset() { sqlite3_reset(handle) }
-
     public func columnInt64(_ index: Int32) -> Int64 { sqlite3_column_int64(handle, index) }
     public func columnInt(_ index: Int32) -> Int { Int(sqlite3_column_int64(handle, index)) }
     public func columnDouble(_ index: Int32) -> Double { sqlite3_column_double(handle, index) }
@@ -80,7 +74,6 @@ public final class SQLiteStatement {
     public func columnIsNull(_ index: Int32) -> Bool { sqlite3_column_type(handle, index) == SQLITE_NULL }
 
     public func columnInt64Optional(_ index: Int32) -> Int64? { columnIsNull(index) ? nil : columnInt64(index) }
-    public func columnIntOptional(_ index: Int32) -> Int? { columnIsNull(index) ? nil : columnInt(index) }
     public func columnInt32Optional(_ index: Int32) -> Int32? { columnIsNull(index) ? nil : Int32(columnInt64(index)) }
     public func columnStringOptional(_ index: Int32) -> String? { columnIsNull(index) ? nil : columnString(index) }
     public func columnDoubleOptional(_ index: Int32) -> Double? { columnIsNull(index) ? nil : columnDouble(index) }

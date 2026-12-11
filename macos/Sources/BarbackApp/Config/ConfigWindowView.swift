@@ -7,14 +7,12 @@ struct ConfigWindowView: View {
     @ObservedObject var appState: AppState
     let onShowLog: (Int64) -> Void
     let onShowHistory: (Int64) -> Void
-    let onShowImport: () -> Void
 
     var body: some View {
         NavigationSplitView {
             ConfigSidebarView(
                 model: model,
                 appState: appState,
-                onImport: onShowImport,
                 onShowLog: onShowLog,
                 onShowHistory: onShowHistory
             )
@@ -77,8 +75,7 @@ struct ConfigWindowView: View {
             )
         } else if appState.snapshot.programs.isEmpty {
             ConfigEmptyStateView(
-                onCreate: { model.attempt(.create($0)) },
-                onImport: onShowImport
+                onCreate: { model.attempt(.create($0)) }
             )
         } else {
             placeholder
@@ -127,7 +124,6 @@ struct ConfigWindowView: View {
 /// First-run state: the window used to show nothing but a grey line of text.
 struct ConfigEmptyStateView: View {
     let onCreate: (ProgramKind) -> Void
-    let onImport: () -> Void
 
     var body: some View {
         ContentUnavailableView {
@@ -139,7 +135,6 @@ struct ConfigEmptyStateView: View {
                 Button("新建服务") { onCreate(.service) }
                     .buttonStyle(.borderedProminent)
                 Button("新建一次性命令") { onCreate(.oneshot) }
-                Button("从 supervisor 粘贴导入…") { onImport() }
             }
         }
     }

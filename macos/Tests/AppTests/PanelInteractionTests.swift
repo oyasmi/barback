@@ -15,10 +15,15 @@ struct PanelInteractionTests {
             runCount: 0, needsRestart: false)
     }
 
-    private func makeState() throws -> (AppState, URL) {
+    private func makeStateWithStore() throws -> (AppState, Store, URL) {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let store = try Store(dbPath: dir.appendingPathComponent("test.db").path, backupsDir: dir.appendingPathComponent("backups").path)
-        return (AppState(supervisor: Supervisor(store: store, logsDir: dir.appendingPathComponent("logs").path), store: store), dir)
+        return (AppState(supervisor: Supervisor(store: store, logsDir: dir.appendingPathComponent("logs").path)), store, dir)
+    }
+
+    private func makeState() throws -> (AppState, URL) {
+        let (state, _, dir) = try makeStateWithStore()
+        return (state, dir)
     }
 
     @Test func hiddenSelectionsNeverReceiveKeyboardActions() throws {
@@ -26,7 +31,7 @@ struct PanelInteractionTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let a = snapshot(Program(id: 1, name: "alpha", kind: .service, command: "/bin/true"))
         let b = snapshot(Program(id: 2, name: "beta", kind: .service, command: "/bin/true"), state: .stopped)
-        state.snapshot = SupervisorSnapshot(programs: [a, b], recoveredCount: 0)
+        state.snapshot = SupervisorSnapshot(programs: [a, b])
         let model = StatusPanelModel(appState: state, windowController: nil)
         model.selectedId = a.id
         model.expandedId = a.id
@@ -46,12 +51,12 @@ struct PanelInteractionTests {
         let (state, dir) = try makeState()
         defer { try? FileManager.default.removeItem(at: dir) }
         let program = Program(id: 1, name: "service", kind: .service, command: "/bin/true")
-        state.snapshot = SupervisorSnapshot(programs: [snapshot(program)], recoveredCount: 0)
+        state.snapshot = SupervisorSnapshot(programs: [snapshot(program)])
         let model = StatusPanelModel(appState: state, windowController: nil)
         model.filter = .running
         model.selectedId = program.id
         model.expandedId = program.id
-        state.snapshot = SupervisorSnapshot(programs: [], recoveredCount: 0)
+        state.snapshot = SupervisorSnapshot(programs: [])
         #expect(model.selectedProgram == nil)
         #expect(model.selectedId == nil)
         #expect(model.expandedId == nil)
@@ -60,7 +65,7 @@ struct PanelInteractionTests {
     @Test func modifiedArrowsRemainAvailableForTextEditing() throws {
         let (state, dir) = try makeState()
         defer { try? FileManager.default.removeItem(at: dir) }
-        state.snapshot = SupervisorSnapshot(programs: [snapshot(Program(id: 1, name: "service", kind: .service, command: "/bin/true"))], recoveredCount: 0)
+        state.snapshot = SupervisorSnapshot(programs: [snapshot(Program(id: 1, name: "service", kind: .service, command: "/bin/true"))])
         let model = StatusPanelModel(appState: state, windowController: nil)
         let key = String(try #require(UnicodeScalar(Int(NSUpArrowFunctionKey))))
         let event = try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .shift,
@@ -104,15 +109,15 @@ struct PanelInteractionTests {
     }
 
     @Test func historyIgnoresResponsesFromPreviousScopes() async throws {
-        let (state, dir) = try makeState()
+        let (state, store, dir) = try makeStateWithStore()
         defer { try? FileManager.default.removeItem(at: dir) }
         var a = Program(name: "history-a", kind: .oneshot, command: "/bin/true")
         var b = Program(name: "history-b", kind: .oneshot, command: "/bin/true")
-        a.id = try state.store.insertProgram(a)
-        b.id = try state.store.insertProgram(b)
-        _ = try state.store.insertRun(RunRecord(programId: a.id, trigger: .manual, endedAt: Date(), outcome: .failed))
-        _ = try state.store.insertRun(RunRecord(programId: b.id, trigger: .manual, endedAt: Date(), outcome: .succeeded))
-        state.snapshot = SupervisorSnapshot(programs: [snapshot(a), snapshot(b)], recoveredCount: 0)
+        a.id = try store.insertProgram(a)
+        b.id = try store.insertProgram(b)
+        _ = try store.insertRun(RunRecord(programId: a.id, trigger: .manual, endedAt: Date(), outcome: .failed))
+        _ = try store.insertRun(RunRecord(programId: b.id, trigger: .manual, endedAt: Date(), outcome: .succeeded))
+        state.snapshot = SupervisorSnapshot(programs: [snapshot(a), snapshot(b)])
         let model = HistoryWindowModel(appState: state, initialProgramId: a.id)
         model.start()
         defer { model.stop() }
@@ -134,7 +139,7 @@ struct PanelInteractionTests {
         let (state, dir) = try makeState()
         defer { try? FileManager.default.removeItem(at: dir) }
         let job = Program(id: 1, name: "nightly", kind: .oneshot, command: "/bin/false")
-        state.snapshot = SupervisorSnapshot(programs: [snapshot(job, outcome: .failed)], recoveredCount: 0)
+        state.snapshot = SupervisorSnapshot(programs: [snapshot(job, outcome: .failed)])
         let model = StatusPanelModel(appState: state, windowController: nil)
         #expect(model.attentionPrograms.map(\.id) == [job.id])
         #expect(model.calmOneshots.isEmpty)
@@ -145,7 +150,7 @@ struct PanelInteractionTests {
         let (state, dir) = try makeState()
         defer { try? FileManager.default.removeItem(at: dir) }
         let svc = Program(id: 1, name: "alpha", kind: .service, command: "/bin/true")
-        state.snapshot = SupervisorSnapshot(programs: [snapshot(svc)], recoveredCount: 0)
+        state.snapshot = SupervisorSnapshot(programs: [snapshot(svc)])
         let model = StatusPanelModel(appState: state, windowController: nil)
         var closed = false
         model.onRequestClose = { closed = true }

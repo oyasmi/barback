@@ -222,31 +222,6 @@ struct SummaryChip: View {
     }
 }
 
-/// A glyph that opens a row's menu of secondary actions.
-///
-/// On macOS a SwiftUI `Menu` is drawn by an AppKit pop-up button, which flattens any custom
-/// label down to an image and a title; so this keeps to a bare symbol, sized to sit on the
-/// same 22 × 21 grid as `GlyphButton`.
-struct MenuGlyph<Content: View>: View {
-    let systemImage: String
-    let help: String
-    @ViewBuilder let content: () -> Content
-
-    var body: some View {
-        Menu(content: content) {
-            Image(systemName: systemImage)
-                .font(.system(size: 11, weight: .semibold))
-        }
-        .menuStyle(.borderlessButton)
-        .menuIndicator(.hidden)
-        .fixedSize()
-        .frame(width: 22, height: 21)
-        .foregroundStyle(.secondary)
-        .help(help)
-        .accessibilityLabel(help)
-    }
-}
-
 /// The state badge that sits beside a program's name.
 ///
 /// `quiet` is for the states that need no attention (运行中 / 上次成功): they keep their colour

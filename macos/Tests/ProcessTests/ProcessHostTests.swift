@@ -13,7 +13,7 @@ struct ProcessHostTests {
 
         let watcher = ExitWatcher(queue: .global())
         let exited = await withCheckedContinuation { (continuation: CheckedContinuation<BarbackCore.ExitStatus, Never>) in
-            watcher.register(pid: spawned.pid, isOwnChild: true) { status in
+            watcher.register(pid: spawned.pid) { status in
                 continuation.resume(returning: status)
             }
         }
@@ -75,7 +75,7 @@ struct ProcessHostTests {
         )
         let watcher = ExitWatcher(queue: .global())
         let exited = await withCheckedContinuation { (continuation: CheckedContinuation<BarbackCore.ExitStatus, Never>) in
-            watcher.register(pid: spawned.pid, isOwnChild: true) { status in
+            watcher.register(pid: spawned.pid) { status in
                 continuation.resume(returning: status)
             }
         }

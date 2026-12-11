@@ -12,10 +12,6 @@ final class ClosureMenuItem: NSMenuItem, NSMenuItemValidation {
         self.target = self
     }
 
-    convenience init(title: String, action: @escaping () -> Void) {
-        self.init(title: title, handler: action)
-    }
-
     required init(coder: NSCoder) {
         fatalError("not supported")
     }

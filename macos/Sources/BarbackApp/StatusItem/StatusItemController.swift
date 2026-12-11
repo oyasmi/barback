@@ -304,7 +304,7 @@ final class StatusItemController: NSObject, NSPopoverDelegate {
 
     private func showAppMenu() {
         closePanel()
-        let menu = AppMenuBuilder.build(appState: appState, windowController: windowController)
+        let menu = AppMenuBuilder.build(windowController: windowController)
         // Handing the menu to the status item (rather than popping it up directly) keeps the
         // button's highlight in sync; it is removed again so the next click still runs `action`.
         statusItem.menu = menu

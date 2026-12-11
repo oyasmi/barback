@@ -10,7 +10,6 @@ public struct ExitStatus: Sendable, Equatable {
 
 /// Zero-polling exit detection via kqueue `EVFILT_PROC/NOTE_EXIT`
 /// (`DispatchSource.makeProcessSource`), per design.md §3.2 / D-5.
-/// Works for non-child (adopted orphan) pids too, though `waitpid` then can't reap them.
 public final class ExitWatcher: @unchecked Sendable {
     private let queue: DispatchQueue
     private var sources: [Int32: (token: UUID, source: DispatchSourceProcess)] = [:]
@@ -20,9 +19,18 @@ public final class ExitWatcher: @unchecked Sendable {
         self.queue = queue
     }
 
-    /// Registers for exit notification. `isOwnChild` controls whether we `waitpid` to reap
-    /// the zombie and retrieve the real exit status; adopted orphans can't be waited on by us.
-    public func register(pid: Int32, isOwnChild: Bool, onExit: @escaping @Sendable (ExitStatus) -> Void) {
+    deinit {
+        lock.lock()
+        let active = sources.values
+        sources.removeAll()
+        lock.unlock()
+        for entry in active {
+            entry.source.cancel()
+        }
+    }
+
+    /// Registers for exit notification of a direct child process and reaps it via `waitpid`.
+    public func register(pid: Int32, onExit: @escaping @Sendable (ExitStatus) -> Void) {
         lock.lock()
         if sources[pid] != nil {
             lock.unlock()
@@ -31,7 +39,7 @@ public final class ExitWatcher: @unchecked Sendable {
         let token = UUID()
         let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
         source.setEventHandler { [weak self] in
-            self?.handleExit(pid: pid, token: token, isOwnChild: isOwnChild, onExit: onExit)
+            self?.handleExit(pid: pid, token: token, onExit: onExit)
         }
         sources[pid] = (token: token, source: source)
         source.resume()
@@ -44,6 +52,21 @@ public final class ExitWatcher: @unchecked Sendable {
             entry.source.cancel()
         }
         lock.unlock()
+    }
+
+    /// Safety-net reap used by liveness reconciliation if NOTE_EXIT was missed: retires the
+    /// watcher registration and performs a non-blocking `waitpid` with shared status decoding.
+    public func unregisterAndReap(pid: Int32) -> ExitStatus {
+        unregister(pid: pid)
+        var rawStatus: Int32 = 0
+        var result: pid_t
+        repeat {
+            result = waitpid(pid, &rawStatus, WNOHANG)
+        } while result == -1 && errno == EINTR
+        guard result == pid else {
+            return ExitStatus(code: nil, signal: nil)
+        }
+        return Self.decodeWaitStatus(rawStatus)
     }
 
     private func removeIfMatching(pid: Int32, token: UUID) -> Bool {
@@ -63,13 +86,8 @@ public final class ExitWatcher: @unchecked Sendable {
         return ExitStatus(code: nil, signal: termSignal)
     }
 
-    private func handleExit(pid: Int32, token: UUID, isOwnChild: Bool, onExit: @escaping @Sendable (ExitStatus) -> Void) {
+    private func handleExit(pid: Int32, token: UUID, onExit: @escaping @Sendable (ExitStatus) -> Void) {
         guard removeIfMatching(pid: pid, token: token) else { return }
-        guard isOwnChild else {
-            // Adopted orphan: exited but not our child, status unknown (design.md §3.2).
-            onExit(ExitStatus(code: nil, signal: nil))
-            return
-        }
 
         var rawStatus: Int32 = 0
         var result: pid_t

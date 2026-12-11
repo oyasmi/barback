@@ -32,14 +32,12 @@ public final class Supervisor: @unchecked Sendable {
     /// Monotonic uptime deadline for each BACKOFF service so sleep and wall-clock steps
     /// never distort the remaining countdown.
     private var backoffEndUptime: [Int64: TimeInterval] = [:]
-    private var isOwnChild: [Int64: Bool] = [:]
     /// Programs whose runtime-affecting config changed while they were running, so the live
     /// process no longer matches what is on disk (design.md §5 「运行时字段」). Cleared the
     /// moment a fresh process is spawned with the new config.
     private var needsRestartIds: Set<Int64> = []
     private var pendingTerminationHandlers: [@MainActor @Sendable () -> Void] = []
     private var terminationTimeoutTimer: DispatchSourceTimer?
-    private var recoveredCount = 0
     /// Programs mid-delete: the row stays in `programs` (so in-flight events still resolve
     /// normally) until the stop it kicked off actually finishes, then `checkPendingDeletion`
     /// runs the completion (design.md §3.7 — deleting a running program must not orphan it).
@@ -173,111 +171,45 @@ public final class Supervisor: @unchecked Sendable {
 
     private func recoverFromCrashIfNeeded() {
         guard let liveRows = try? store.fetchAllLive(), !liveRows.isEmpty else { return }
+        var cleanedCount = 0
         for live in liveRows {
             guard let program = programs[live.programId] else {
-                try? store.clearLive(programId: live.programId)
-                continue
-            }
-            guard let pid = live.pid, let startTime = live.procStartTime else {
-                // Never actually spawned, or already terminal; drop the stale row.
-                try? store.clearLive(programId: live.programId)
-                continue
-            }
-            let alive = ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime)
-            if alive {
-                if adoptSurvivingProcess(program: program, live: live) {
-                    recoveredCount += 1
+                if let runId = live.runId {
+                    try? store.finalizeRun(id: runId, endedAt: Date(), exitCode: nil, termSignal: nil, outcome: .unknown)
                 }
-            } else {
-                handleUnknownOutcome(program: program, live: live)
+                try? store.clearLive(programId: live.programId)
+                continue
             }
+            if let pid = live.pid, let startTime = live.procStartTime,
+               ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) {
+                // Clean up any residual process from a crashed Barback session rather than
+                // adopting an un-waitable non-child orphan: prevents port conflicts before
+                // autostart runs and keeps every active process a direct child with real exit codes.
+                terminateResidualProcess(program: program, pid: pid, pgid: live.pgid, startTime: startTime)
+                cleanedCount += 1
+            }
+            handleUnknownOutcome(program: program, live: live)
         }
-        if recoveredCount > 0 {
-            try? store.insertEvent(EventRecord(level: .warn, type: .recoveredFromCrash, detailJSON: "{\"count\":\(recoveredCount)}"))
+        if cleanedCount > 0 {
+            try? store.insertEvent(EventRecord(level: .warn, type: .recoveredFromCrash, detailJSON: "{\"count\":\(cleanedCount)}"))
         }
     }
 
-    private func adoptSurvivingProcess(program: Program, live: LiveRecord) -> Bool {
-        guard let pid = live.pid, let startTime = live.procStartTime else { return false }
-        // `currentRunId` used to only ever get set by `spawnService`/`spawnOneshot` in this
-        // same process — an adopted survivor's run row (created by the crashed instance)
-        // never got a slot here, so it never got finalized when the process later actually
-        // exited: `ended_at` stayed NULL forever, invisible even to "清空历史" (ex-F31).
-        if let runId = live.runId {
-            currentRunId[program.id] = runId
+    private func terminateResidualProcess(program: Program, pid: Int32, pgid: Int32?, startTime: Double) {
+        ProcessHost.signal(pid: pid, pgid: pgid, name: program.stopSignal, asGroup: program.stopAsGroup)
+        let graceDeadline = Date().addingTimeInterval(min(Double(max(program.stopWaitSeconds, 1)), 2.0))
+        while Date() < graceDeadline {
+            if !ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) { return }
+            Thread.sleep(forTimeInterval: 0.05)
         }
-        if live.needsRestart {
-            needsRestartIds.insert(program.id)
-        }
-        isOwnChild[program.id] = false
-        exitWatcher.register(pid: pid, isOwnChild: false) { [weak self] status in
-            self?.handleProcessExited(programId: program.id, pid: pid, status: status)
-        }
-        // Close the narrow race where the adopted process exited between `verifyAlive` and
-        // `exitWatcher.register` (in which case kqueue will never deliver NOTE_EXIT).
-        guard ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) else {
-            exitWatcher.unregister(pid: pid)
-            currentRunId.removeValue(forKey: program.id)
-            isOwnChild.removeValue(forKey: program.id)
-            needsRestartIds.remove(program.id)
-            handleUnknownOutcome(program: program, live: live)
-            return false
-        }
-        switch program.kind {
-        case .service:
-            // design.md §3.7 step 3 only promises RUNNING for a survivor that *was* running;
-            // one caught mid-STOPPING had a stop already in flight when Barback crashed, and
-            // resuming it as RUNNING silently abandoned that request (ex-F42).
-            let wasStopping = live.state == ServiceState.stopping.rawValue
-            var runtime = ServiceRuntime(
-                state: wasStopping ? .stopping : .running,
-                pid: live.pid, pgid: live.pgid, procStartTime: live.procStartTime,
-                startedAt: live.startedAt.map(Date.init(timeIntervalSince1970:))
-            )
-            runtime.retryCount = live.retryCount
-            runtime.stopRequested = live.stopRequested
-            serviceRuntimes[program.id] = runtime
-            if wasStopping {
-                // The original stop timer died with the crashed process; re-send the signal
-                // and restart the wait from scratch rather than leaving it stuck in STOPPING
-                // with nothing left to ever escalate it to KILL.
-                if canSafelySignal(programId: program.id, pid: pid, procStartTime: startTime) {
-                    ProcessHost.signal(pid: pid, pgid: live.pgid, name: program.stopSignal, asGroup: program.stopAsGroup)
-                }
-                scheduleTimer(\.stopTimers, id: program.id, seconds: Double(program.stopWaitSeconds)) { [weak self] in
-                    self?.dispatchServiceEvent(programId: program.id, event: .stopTimerElapsed)
-                }
-            }
-        case .oneshot:
-            var runtime = OneshotRuntime(state: .running, pid: live.pid, pgid: live.pgid, procStartTime: live.procStartTime)
-            runtime.stopRequested = live.stopRequested
-            oneshotRuntimes[program.id] = runtime
-            if live.stopRequested {
-                // A stop (manual cancel or a timeout that already fired) was in flight when
-                // Barback crashed — the original stop timer died with it, exactly like a
-                // service's `wasStopping` case just above. Re-send the signal and restart the
-                // wait from scratch rather than resuming the timeout budget on a one-shot that
-                // was already on its way out (R09).
-                if canSafelySignal(programId: program.id, pid: pid, procStartTime: startTime) {
-                    ProcessHost.signal(pid: pid, pgid: live.pgid, name: program.stopSignal, asGroup: program.stopAsGroup)
-                }
-                scheduleTimer(\.stopTimers, id: program.id, seconds: Double(program.stopWaitSeconds)) { [weak self] in
-                    self?.dispatchOneshotEvent(programId: program.id, event: .stopTimerElapsed)
-                }
-            } else if program.timeoutSeconds > 0 {
-                // design.md §3.7 step 3: a recovered one-shot must resume its timeout, not run
-                // forever unwatched — `procStartTime` is the OS's own record of when it
-                // actually started, so the remaining budget survives a crash exactly like a
-                // normal run's would (ex-F42).
-                let elapsed = Date().timeIntervalSince1970 - startTime
-                let remaining = max(0, Double(program.timeoutSeconds) - elapsed)
-                scheduleTimer(\.timeoutTimers, id: program.id, seconds: remaining) { [weak self] in
-                    self?.dispatchOneshotEvent(programId: program.id, event: .timeoutElapsed)
-                }
+        if ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) {
+            ProcessHost.sendKill(pid: pid, pgid: pgid, asGroup: program.killAsGroup)
+            let killDeadline = Date().addingTimeInterval(0.5)
+            while Date() < killDeadline {
+                if !ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) { return }
+                Thread.sleep(forTimeInterval: 0.05)
             }
         }
-        persistLive(programId: program.id)
-        return true
     }
 
     private func handleUnknownOutcome(program: Program, live: LiveRecord) {
@@ -292,13 +224,10 @@ public final class Supervisor: @unchecked Sendable {
         }
         switch program.kind {
         case .service:
-            // A pending stop request is honored as a clean stop regardless of autorestart —
-            // the user (or shutdown) already said "don't keep this running". Otherwise route
-            // through the ordinary unexpected-exit path so autorestart/backoff/storm
-            // protection apply exactly as if Barback had been watching when it died, instead
-            // of leaving an autorestart=.always service sitting STOPPED until someone notices
-            // (design.md §3.7 step 5, ex-F42).
-            if program.autorestart != .never, !live.stopRequested {
+            // A pending stop request or disabled service stays stopped. Otherwise route
+            // through the unexpected-exit path so autorestart/backoff/storm protection apply
+            // cleanly on a fresh child process.
+            if program.enabled, program.autorestart != .never, !live.stopRequested {
                 serviceRuntimes[program.id] = ServiceRuntime(state: .running, retryCount: live.retryCount)
                 dispatchServiceEvent(programId: program.id, event: .processExited(code: nil, signal: nil, at: Date()))
             } else {
@@ -441,7 +370,7 @@ public final class Supervisor: @unchecked Sendable {
                     }
                     try store.updateProgram(saved)
                     programs[saved.id] = saved
-                    if let old, runtimeFieldsChanged(old, saved), isRunning(saved.id) {
+                    if let old, Program.runtimeFieldsDiffer(old, saved), isRunning(saved.id) {
                         needsRestartIds.insert(saved.id)
                         persistLive(programId: saved.id)
                     }
@@ -536,7 +465,6 @@ public final class Supervisor: @unchecked Sendable {
         oneshotRuntimes.removeValue(forKey: id)
         needsRestartIds.remove(id)
         currentRunId.removeValue(forKey: id)
-        isOwnChild.removeValue(forKey: id)
         backoffEndUptime.removeValue(forKey: id)
         pendingRestartAfterStop.remove(id)
         cancelTimer(\.startTimers, id: id)
@@ -572,61 +500,10 @@ public final class Supervisor: @unchecked Sendable {
         serviceRuntimes[id]?.state.isActive == true || oneshotRuntimes[id]?.state.isActive == true
     }
 
-    private func runtimeFieldsChanged(_ a: Program, _ b: Program) -> Bool {
-        Program.runtimeFieldsDiffer(a, b)
-    }
-
     private func backupConfig() throws {
         let all = Array(programs.values)
         let data = try JSONEncoder().encode(all)
         try store.writeConfigBackup(data)
-    }
-
-    // MARK: - Import
-
-    public func importPrograms(_ drafts: [Program], completion: @escaping @Sendable ([Program]) -> Void) {
-        queue.async { [self] in
-            var saved: [Program] = []
-            var existing = Set(programs.values.map(\.name))
-            try? store.inTransaction {
-                for var draft in drafts {
-                    var name = draft.name
-                    var suffix = 2
-                    // `draft.name` is already ≤64 chars (`Program.namePattern`), but appending
-                    // `-N` to a name already at that limit used to push it past it — silently
-                    // saving a program whose own name failed the validator it was never actually
-                    // run through here (R12). Truncating the base before appending keeps the
-                    // final result within bounds without changing the suffix itself.
-                    while existing.contains(name) {
-                        let suffixText = "-\(suffix)"
-                        let base = String(draft.name.prefix(64 - suffixText.count))
-                        name = base + suffixText
-                        suffix += 1
-                    }
-                    draft.name = name
-                    existing.insert(name)
-                    if let id = try? store.insertProgram(draft) {
-                        draft.id = id
-                        programs[id] = draft
-                        if draft.kind == .service {
-                            serviceRuntimes[id] = ServiceRuntime()
-                        } else {
-                            oneshotRuntimes[id] = OneshotRuntime()
-                        }
-                        saved.append(draft)
-                    }
-                }
-            }
-            try? store.insertEvent(EventRecord(level: .info, type: .imported, detailJSON: "{\"count\":\(saved.count)}"))
-            // A user who builds their whole config through import (never touching the form or
-            // sidebar reorder, the only two places that used to call this) could end up with
-            // zero config backups — the one mechanism that survives a corrupt/lost database
-            // (design.md §8.1, R15).
-            if !saved.isEmpty { try? backupConfig() }
-            refreshCronSchedules()
-            publishSnapshot()
-            completion(saved)
-        }
     }
 
     // MARK: - Service state machine wiring
@@ -768,24 +645,6 @@ public final class Supervisor: @unchecked Sendable {
         var logFDs: LogFDs?
         defer { if let logFDs { LogManager.closeFDs(logFDs) } }
         do {
-            if program.logRotatePolicy == .onRestart {
-                let paths = LogManager.serviceLogPaths(
-                    name: program.name, logsDir: logsDir, mergeStderr: program.logMergeStderr,
-                    explicitOutPath: program.logPath, explicitErrPath: program.logStderrPath
-                )
-                do {
-                    var rotated = try LogManager.rotateByRename(path: paths.out, backups: program.logBackups)
-                    if paths.err != paths.out {
-                        rotated = (try LogManager.rotateByRename(path: paths.err, backups: program.logBackups)) || rotated
-                    }
-                    if rotated {
-                        try? store.insertEvent(EventRecord(level: .info, programId: program.id, type: .logRotated))
-                    }
-                } catch {
-                    let json = (try? JSONSerialization.data(withJSONObject: ["error": describe(error)])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
-                    try? store.insertEvent(EventRecord(level: .error, programId: program.id, type: .logWriteFailed, detailJSON: json))
-                }
-            }
             let fds = try LogManager.openServiceLogs(
                 name: program.name,
                 logsDir: logsDir,
@@ -808,9 +667,8 @@ public final class Supervisor: @unchecked Sendable {
                 outFD: fds.outFD,
                 errFD: fds.errFD
             )
-            isOwnChild[program.id] = true
             let spawnedPid = spawned.pid
-            exitWatcher.register(pid: spawnedPid, isOwnChild: true) { [weak self] status in
+            exitWatcher.register(pid: spawnedPid) { [weak self] status in
                 self?.handleProcessExited(programId: program.id, pid: spawnedPid, status: status)
             }
             dispatchServiceEvent(programId: program.id, event: .spawnSucceeded(pid: spawned.pid, pgid: spawned.pgid, procStartTime: spawned.startTime, at: Date()))
@@ -834,7 +692,6 @@ public final class Supervisor: @unchecked Sendable {
     }
 
     private func canSafelySignal(programId: Int64, pid: Int32, procStartTime: Double?) -> Bool {
-        if isOwnChild[programId] == true { return true }
         guard let procStartTime else { return false }
         return ProcessHost.verifyAlive(pid: pid, expectedStartTime: procStartTime)
     }
@@ -1047,9 +904,8 @@ public final class Supervisor: @unchecked Sendable {
                 outFD: fds.outFD,
                 errFD: fds.errFD
             )
-            isOwnChild[program.id] = true
             let spawnedPid = spawned.pid
-            exitWatcher.register(pid: spawnedPid, isOwnChild: true) { [weak self] status in
+            exitWatcher.register(pid: spawnedPid) { [weak self] status in
                 self?.handleProcessExited(programId: program.id, pid: spawnedPid, status: status)
             }
             dispatchOneshotEvent(programId: program.id, event: .spawnSucceeded(pid: spawned.pid, pgid: spawned.pgid, procStartTime: spawned.startTime, at: Date()))
@@ -1090,7 +946,7 @@ public final class Supervisor: @unchecked Sendable {
     private func mergedEnvironment(for program: Program) -> [String: String] {
         var env = baseEnvironment
         for (key, value) in program.environment {
-            env[key] = value.value
+            env[key] = value
         }
         env["BARBACK_PROGRAM_NAME"] = program.name
         return env
@@ -1155,17 +1011,6 @@ public final class Supervisor: @unchecked Sendable {
         queue.async { [self] in completion(buildSnapshot()) }
     }
 
-    /// Clears 「上次异常退出，已接管 N 项」 once the user has seen it — design.md §3.7 step 7
-    /// promises that notice appears *once*, not on every panel open for the rest of the
-    /// session.
-    public func dismissRecoveryNotice() {
-        queue.async { [self] in
-            guard recoveredCount > 0 else { return }
-            recoveredCount = 0
-            publishSnapshot()
-        }
-    }
-
     private func buildSnapshot() -> SupervisorSnapshot {
         let snapshotPrograms: [ProgramSnapshot] = programs.values.map { program in
             let lastRun = lastRuns[program.id]
@@ -1197,7 +1042,7 @@ public final class Supervisor: @unchecked Sendable {
                 )
             }
         }.sorted { Program.priorityAscending($0.program, $1.program) }
-        return SupervisorSnapshot(programs: snapshotPrograms, recoveredCount: recoveredCount)
+        return SupervisorSnapshot(programs: snapshotPrograms)
     }
 
     // MARK: - Sleep/wake reconciliation (design.md §3.8)
@@ -1213,10 +1058,6 @@ public final class Supervisor: @unchecked Sendable {
             cronScheduler.suspend()
             updateBackgroundScheduling()
         }
-    }
-
-    public func suspendCronForSleep() {
-        prepareForSleep()
     }
 
     public func recalculateCronSchedules() {
@@ -1273,51 +1114,22 @@ public final class Supervisor: @unchecked Sendable {
     }
 
     /// Shared by wake, the periodic safety-net timer, and panel-open: re-verifies every
-    /// active pid against kqueue's view of the world. kqueue's `NOTE_EXIT` almost never
-    /// misses, but `adoptSurvivingProcess` has a real (if narrow) window where a crash-adopted
-    /// orphan can exit between `verifyAlive` and `exitWatcher.register` with no callback ever
-    /// firing for it — this is the backstop that catches that (design.md §3.2/§3.7, ex-F25).
+    /// active pid against kqueue's view of the world as a backstop if NOTE_EXIT is ever missed.
     private func reconcileLiveness() {
         for (id, runtime) in serviceRuntimes where runtime.state.isActive {
             guard let pid = runtime.pid, let startTime = runtime.procStartTime else { continue }
             if !ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) {
-                let status = reapDeadPid(pid, programId: id)
+                let status = exitWatcher.unregisterAndReap(pid: pid)
                 dispatchServiceEvent(programId: id, event: .processExited(code: status.code, signal: status.signal, at: Date()))
             }
         }
         for (id, runtime) in oneshotRuntimes where runtime.state.isActive {
             guard let pid = runtime.pid, let startTime = runtime.procStartTime else { continue }
             if !ProcessHost.verifyAlive(pid: pid, expectedStartTime: startTime) {
-                let status = reapDeadPid(pid, programId: id)
+                let status = exitWatcher.unregisterAndReap(pid: pid)
                 dispatchOneshotEvent(programId: id, event: .processExited(code: status.code, signal: status.signal, at: Date()))
             }
         }
-    }
-
-    /// This is the same conclusion `ExitWatcher`'s own kqueue callback would have reached for
-    /// this pid — reaching it independently here (this is the safety-net path, not the normal
-    /// one) means the watcher's registration for it must be retired the same way: unregistered
-    /// so a delayed/duplicate NOTE_EXIT for this pid can never land on whatever *new* run this
-    /// program is on by the time it arrives, and reaped via `waitpid` so an own child doesn't
-    /// linger as a zombie once nothing is left watching for its exit.
-    private func reapDeadPid(_ pid: Int32, programId: Int64) -> ExitStatus {
-        exitWatcher.unregister(pid: pid)
-        guard isOwnChild[programId] == true else {
-            return ExitStatus(code: nil, signal: nil)
-        }
-        var rawStatus: Int32 = 0
-        var result: pid_t
-        repeat {
-            result = waitpid(pid, &rawStatus, WNOHANG)
-        } while result == -1 && errno == EINTR
-        guard result == pid else {
-            return ExitStatus(code: nil, signal: nil)
-        }
-        let termSig = rawStatus & 0x7f
-        if termSig == 0 {
-            return ExitStatus(code: (rawStatus >> 8) & 0xff, signal: nil)
-        }
-        return ExitStatus(code: nil, signal: termSig)
     }
 
     /// design.md §3.8: a 3s delay before the post-wake double-check, so volumes/network have
@@ -1530,16 +1342,6 @@ public final class Supervisor: @unchecked Sendable {
 
     public func fetchLatestProblemEvent(since cutoff: Date, completion: @escaping @Sendable (EventRecord?) -> Void) {
         queue.async { completion((try? self.store.fetchLatestProblemEvent(since: cutoff)) ?? nil) }
-    }
-
-    public func fetchRuns(programId: Int64?, limit: Int, completion: @escaping @Sendable ([RunRecord]) -> Void) {
-        queue.async {
-            if let programId {
-                completion((try? self.store.fetchRuns(programId: programId, limit: limit)) ?? [])
-            } else {
-                completion((try? self.store.fetchAllRuns(limit: limit)) ?? [])
-            }
-        }
     }
 
     public func fetchHistory(programId: Int64?, outcome: RunOutcome?, limit: Int,

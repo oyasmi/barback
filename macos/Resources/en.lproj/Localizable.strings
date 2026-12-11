@@ -10,7 +10,6 @@
 "%.0f 毫秒" = "%.0f ms";
 "%.1f 秒" = "%.1f s";
 "%.1f 秒后" = "in %.1f s";
-"%@ %lld/%lld · %lld秒" = "%1$@ %2$lld/%3$lld · %4$llds";
 "%@ (⌘↩)" = "%@ (⌘↩)";
 "%@ · 点按只看这一类" = "%@ · click to show only these";
 "%@ · 点按显示全部" = "%@ · click to show all";
@@ -35,7 +34,6 @@
 "(日志文件尚不存在)" = "(The log file does not exist yet)";
 "1–64 位字母、数字或 . _ -，用于菜单与日志文件名。" = "1–64 letters, digits, . _ or -; used in menus and log file names.";
 "Barback 启动" = "Barback started";
-"Barback 常驻在状态栏，没有 Dock 图标，也没有主窗口。所有操作都在菜单栏图标里完成。" = "Barback lives in the menu bar: there is no Dock icon and no main window. Everything happens from the menu bar icon.";
 "Barback 退出中" = "Barback quitting";
 "CPU 累计 %@" = "CPU total %@";
 "CRON 定时" = "Cron Schedule";
@@ -54,22 +52,15 @@
 "一次性命令" = "One-shot commands";
 "一次性命令执行完成" = "One-shot command finished";
 "上次 %@" = "Last run %@";
-"上次异常退出，已接管 %lld 个仍在运行的进程" = "Barback quit unexpectedly last time; adopted %lld processes that were still running";
 "上次退出 %@" = "Last exit %@";
 "上次退出码 %d" = "Last exit code %d";
 "不保存" = "Don’t Save";
-"不支持" = "Not supported";
-"不支持多实例" = "Multiple instances are not supported";
-"不支持多实例模板名" = "Instance name templates are not supported";
 "不轮转" = "no rotation";
 "中止" = "Cancel";
 "事件日志" = "Event Log";
 "仅异常退出" = "Only on unexpected exit";
 "今天 " = "Today ";
 "仍按配置自动启动" = "Autostart Anyway";
-"从 supervisor 导入自 [%@]" = "Imported from supervisor [%@]";
-"从 supervisor 粘贴导入" = "Import from supervisor";
-"从 supervisor 粘贴导入…" = "Import from supervisor…";
 "从不" = "Never";
 "从左侧选择一个程序" = "Select a program on the left";
 "从已有分组中选择" = "Choose from existing groups";
@@ -88,8 +79,6 @@
 "停止方式" = "Stopping";
 "停止时" = "When stopping";
 "停止超时" = "Stop timed out";
-"允许系统通知（服务失败、命令完成等）" = "Allow notifications (failed services, finished commands, …)";
-"全不选" = "Select None";
 "全选" = "Select All";
 "全部" = "All";
 "全部停止" = "Stop All";
@@ -141,7 +130,7 @@
 "命令无法解析" = "The command cannot be parsed";
 "唤醒后核对" = "Checked after wake";
 "在 Finder 中显示" = "Show in Finder";
-"在配置窗口新建服务或一次性命令，\n也可以从 supervisor 配置粘贴导入。" = "Create a service or one-shot command in the configuration window,\nor paste a supervisor configuration to import it.";
+"在配置窗口新建服务或一次性命令。" = "Add a service or a one-shot command in Configuration.";
 "基本信息" = "Basics";
 "备份 %@.1 失败：%@" = "Backing up %@.1 failed: %@";
 "备注" = "Notes";
@@ -152,10 +141,7 @@
 "失败" = "Failed";
 "好" = "OK";
 "存活判定" = "Alive after";
-"完成" = "Done";
 "对象" = "Program";
-"导入后请先执行 `supervisorctl stop all` 并停用 supervisord，再在 Barback 中启动。" = "After importing, run `supervisorctl stop all` and disable supervisord before starting the programs in Barback.";
-"导入选中项" = "Import Selected";
 "导出…" = "Export…";
 "导出诊断包" = "Export Diagnostics…";
 "将依次重启 %lld 个正在运行的服务。" = "%lld running services will be restarted one after another.";
@@ -241,12 +227,10 @@
 "新建" = "New";
 "新建一次性命令" = "New One-shot Command";
 "新建服务" = "New Service";
-"新建程序或导入" = "Create or import a program";
-"无 RPC 接口" = "There is no RPC interface";
+"新建程序" = "New program";
 "无法初始化数据库" = "Cannot initialize the database";
 "无法打开 %@ 进行截断" = "Cannot open %@ to truncate it";
 "无法打开日志文件：%@" = "Cannot open log file: %@";
-"无法映射：" = "Not mapped: ";
 "无输出文件" = "No output file";
 "日志" = "Log";
 "日志 · %@" = "Log · %@";
@@ -258,7 +242,6 @@
 "日志轮转失败：%@" = "Log rotation failed: %@";
 "时间" = "Time";
 "昨天 " = "Yesterday ";
-"暂不支持自定义 umask" = "A custom umask is not supported yet";
 "更多" = "More";
 "有 %lld 项需要修正" = "%lld fields need fixing";
 "有一次性命令正在执行" = "One-shot commands are running";
@@ -286,7 +269,6 @@
 "查看输出" = "View Output";
 "次后停止自动重试" = "restarts before automatic retries stop";
 "次后进入启动失败" = "retries before giving up";
-"欢迎使用 Barback" = "Welcome to Barback";
 "正在保存…" = "Saving…";
 "正在停止所有被管进程…" = "Stopping all managed processes…";
 "正在退出" = "Quitting";
@@ -295,13 +277,12 @@
 "此项使用自定义值" = "This field uses a custom value";
 "每次执行单独记录输出 · 保留 %lld 条" = "Output recorded per run · keeps %lld";
 "每次执行的输出单独保存，可从右上角的「本次输出」或「历史」查看。" = "Each run’s output is saved separately; open it from Run output or History at the top right.";
-"每行一个 KEY=VALUE，覆盖登录环境中的同名变量。变量名前加 * 标记敏感值，导出时打码。" = "One KEY=VALUE per line; overrides variables of the same name in the login environment. Prefix a name with * to mark the value sensitive; it is masked in exports.";
+"每行一个 KEY=VALUE，覆盖登录环境中的同名变量。" = "One KEY=VALUE per line, overriding matching variables from your login environment.";
 "没有匹配「%@」的程序" = "No programs match “%@”";
 "没有符合筛选的程序" = "No programs match this filter";
 "活动中" = "Active";
 "添加一个常驻服务，或一条按需执行的命令。" = "Add a long-running service, or a command you run on demand.";
 "添加程序" = "Add program";
-"添加第一个程序…" = "Add Your First Program…";
 "清理" = "Clear";
 "清理这些执行记录？" = "Clear these run records?";
 "清空" = "Clear";
@@ -312,12 +293,10 @@
 "状态变化" = "State changed";
 "环境变量" = "Environment variables";
 "环境变量，每行一个 KEY=VALUE" = "Environment variables, one KEY=VALUE per line";
-"用户级运行，不支持切换用户" = "Runs as the current user; switching users is not supported";
 "留空关闭，例如：0 9 * * 1-5" = "Leave empty to disable, e.g. 0 9 * * 1-5";
 "登录环境快照" = "Login environment snapshot";
 "目录" = "Directory";
 "直接执行" = "Run directly";
-"知道了" = "Got it";
 "短时间内重启过于频繁" = "Restarted too often in a short time";
 "秒上限" = "seconds at most";
 "秒内统计重启次数" = "second window for counting restarts";
@@ -335,7 +314,6 @@
 "等待退出" = "Waiting to exit";
 "类型" = "Type";
 "粘贴" = "Paste";
-"粘贴一段或多段 supervisor `[program:x]` INI 文本" = "Paste one or more supervisor `[program:x]` INI sections";
 "紧凑" = "Compact";
 "紧凑密度下状态栏面板每项只保留名称与状态徽标，PID、运行时长与资源占用收进展开详情；日志字号同时作用于日志窗口与执行历史的输出。" = "In compact density each panel row keeps only the name and status badge; PID, uptime and resource use move into the expanded details. The log font size applies to the log window and to run output in history.";
 "级别" = "Level";
@@ -351,7 +329,6 @@
 "自动重试已停止" = "Automatic retries stopped";
 "自定义 %lld 项" = "%lld customized";
 "被信号 %@ 终止" = "Terminated by signal %@";
-"解析" = "Parse";
 "解析为 %@" = "Resolves to %@";
 "触发" = "Trigger";
 "记录程序用途或维护注意事项" = "What the program is for, or notes for maintaining it";
@@ -403,8 +380,6 @@
 "重启 (⌘R)" = "Restart (⌘R)";
 "重启" = "Restart";
 "重启将停止 %lld 个正在运行的程序，开启了自动启动的服务会在重启后重新拉起。" = "%lld running programs will be stopped. Services with autostart turned on start again after the restart.";
-"重启时" = "On restart";
-"重启时轮转，保留 %lld 份" = "rotate on restart, keep %lld";
 "重启间隔" = "Restart interval";
 "重启风暴" = "Restart storm";
 "重新启动 Barback？" = "Restart Barback?";
@@ -493,7 +468,6 @@
 "文件" = "File";
 "无法更改开机自动启动" = "Cannot change Open at Login";
 "最小化" = "Minimize";
-"未找到有效的 `[program:x]` 配置段" = "No valid `[program:x]` sections found";
 "查找" = "Find";
 "查找上一个" = "Find Previous";
 "查找下一个" = "Find Next";

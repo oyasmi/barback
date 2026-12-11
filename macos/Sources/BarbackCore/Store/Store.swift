@@ -157,7 +157,7 @@ public final class Store {
             .reversed()
         for candidate in backups {
             guard let data = try? Data(contentsOf: URL(fileURLWithPath: (backupsDir as NSString).appendingPathComponent(candidate))),
-                  let programs = try? JSONDecoder().decode([Program].self, from: data) else { continue }
+                  let programs = Self.decodeConfigBackup(data) else { continue }
             var restored = 0
             for var program in programs {
                 program.id = 0
@@ -169,18 +169,29 @@ public final class Store {
         return 0
     }
 
-    // MARK: - Program CRUD
-
-    public func allProgramNames(excludingId: Int64? = nil) throws -> Set<String> {
-        let stmt = try db.prepare("SELECT id, name FROM program")
-        var names = Set<String>()
-        while try stmt.step() {
-            let id = stmt.columnInt64(0)
-            if id == excludingId { continue }
-            names.insert(stmt.columnString(1))
+    /// Decodes both current (`environment: [String: String]`) and legacy (`environment: [String: {value, sensitive}]`)
+    /// JSON config backups so existing users recover cleanly across upgrades.
+    private static func decodeConfigBackup(_ data: Data) -> [Program]? {
+        if let current = try? JSONDecoder().decode([Program].self, from: data) {
+            return current
         }
-        return names
+        guard var array = (try? JSONSerialization.jsonObject(with: data)) as? [[String: Any]] else {
+            return nil
+        }
+        for idx in array.indices {
+            if let envObj = array[idx]["environment"] as? [String: [String: Any]] {
+                var flattened: [String: String] = [:]
+                for (k, entry) in envObj {
+                    if let v = entry["value"] as? String { flattened[k] = v }
+                }
+                array[idx]["environment"] = flattened
+            }
+        }
+        guard let normalized = try? JSONSerialization.data(withJSONObject: array) else { return nil }
+        return try? JSONDecoder().decode([Program].self, from: normalized)
     }
+
+    // MARK: - Program CRUD
 
     public func fetchAllPrograms() throws -> [Program] {
         let stmt = try db.prepare("SELECT \(Self.programColumns) FROM program ORDER BY priority ASC, name ASC")
@@ -207,7 +218,7 @@ public final class Store {
             INSERT INTO program (\(Self.programColumns.replacingOccurrences(of: "id, ", with: "")))
             VALUES (\(Array(repeating: "?", count: Self.programColumnCount - 1).joined(separator: ",")))
             """)
-        Self.bindProgram(stmt, p, includeId: false)
+        Self.bindProgram(stmt, p)
         try stmt.run()
         return db.lastInsertRowID
     }
@@ -220,7 +231,7 @@ public final class Store {
         p.updatedAt = Date()
         let assignments = Self.updatableColumnNames.map { "\($0) = ?" }.joined(separator: ", ")
         let stmt = try db.prepare("UPDATE program SET \(assignments) WHERE id = ?")
-        Self.bindProgram(stmt, p, includeId: false, includeRunTotal: false)
+        Self.bindProgram(stmt, p, includeRunTotal: false)
         stmt.bind(Int32(Self.updatableColumnNames.count + 1), p.id)
         try stmt.run()
     }
@@ -354,12 +365,6 @@ public final class Store {
         return try readRuns(stmt)
     }
 
-    public func fetchAllRuns(limit: Int = 500) throws -> [RunRecord] {
-        let stmt = try db.prepare("SELECT id, program_id, trigger, pid, started_at, ended_at, exit_code, term_signal, outcome, log_path FROM run ORDER BY started_at DESC LIMIT ?")
-        stmt.bind(1, limit)
-        return try readRuns(stmt)
-    }
-
     /// Apply outcome filters before LIMIT; rare results must remain discoverable past page one.
     public func fetchHistory(programId: Int64?, outcome: RunOutcome?, limit: Int = 500) throws -> RunHistoryPage {
         var predicate = "1 = 1"
@@ -391,8 +396,7 @@ public final class Store {
         let unique = Dictionary(records.filter { $0.endedAt != nil }.map { ($0.id, $0) },
                                 uniquingKeysWith: { first, _ in first }).values.sorted { $0.id < $1.id }
         guard !unique.isEmpty else { return (0, []) }
-        try db.exec("BEGIN IMMEDIATE")
-        do {
+        return try db.inTransaction {
             var count = 0
             var paths: [String] = []
             for start in stride(from: 0, to: unique.count, by: 100) {
@@ -409,11 +413,7 @@ public final class Store {
                 Self.bindRunIdentities(delete, records: chunk)
                 try delete.run()
             }
-            try db.exec("COMMIT")
             return (count, paths)
-        } catch {
-            try? db.exec("ROLLBACK")
-            throw error
         }
     }
 
@@ -444,33 +444,6 @@ public final class Store {
             ))
         }
         return results
-    }
-
-    /// Deletes completed runs matching the given filters, returning their log paths so the
-    /// caller can remove the output files too. Runs still in flight (`ended_at IS NULL`) are
-    /// never touched, so clearing history can never orphan an active process's bookkeeping.
-    ///
-    /// Filters the same `WHERE` directly in both the SELECT (to collect log paths) and the
-    /// DELETE, rather than collecting ids and deleting `WHERE id IN (?,?,...)` — a program
-    /// with enough history could build a placeholder list past SQLite's ~32766-variable limit,
-    /// at which point `prepare` failed, the `try?` at the call site swallowed it, and "清空
-    /// 历史" silently did nothing (ex-F46).
-    public func deleteRuns(programId: Int64?, outcome: RunOutcome?) throws -> [String] {
-        var predicate = "ended_at IS NOT NULL"
-        if programId != nil { predicate += " AND program_id = ?" }
-        if outcome != nil { predicate += " AND outcome = ?" }
-
-        let selectStmt = try db.prepare("SELECT log_path FROM run WHERE \(predicate)")
-        Self.bindRunFilter(selectStmt, programId: programId, outcome: outcome)
-        var paths: [String] = []
-        while try selectStmt.step() {
-            if let p = selectStmt.columnStringOptional(0) { paths.append(p) }
-        }
-
-        let deleteStmt = try db.prepare("DELETE FROM run WHERE \(predicate)")
-        Self.bindRunFilter(deleteStmt, programId: programId, outcome: outcome)
-        try deleteStmt.run()
-        return paths
     }
 
     private static func bindRunFilter(_ stmt: SQLiteStatement, programId: Int64?, outcome: RunOutcome?) {
@@ -668,9 +641,8 @@ public final class Store {
     private static var programColumnCount: Int { programColumnNames.count }
     private static let updatableColumnNames = programColumnNames.filter { $0 != "id" && $0 != "run_total" }
 
-    private static func bindProgram(_ stmt: SQLiteStatement, _ p: Program, includeId: Bool, includeRunTotal: Bool = true) {
+    private static func bindProgram(_ stmt: SQLiteStatement, _ p: Program, includeRunTotal: Bool = true) {
         var i: Int32 = 1
-        if includeId { stmt.bind(i, p.id); i += 1 }
         stmt.bind(i, p.name); i += 1
         stmt.bind(i, p.kind.rawValue); i += 1
         stmt.bind(i, p.enabled ? 1 : 0); i += 1
@@ -753,17 +725,21 @@ public final class Store {
         )
     }
 
-    private static func encodeEnv(_ env: [String: EnvVar]) -> String {
-        struct Wire: Codable { let v: String; let sensitive: Bool }
-        let wire = env.mapValues { Wire(v: $0.value, sensitive: $0.sensitive) }
-        return (try? String(data: JSONEncoder().encode(wire), encoding: .utf8)) ?? "{}"
+    private static func encodeEnv(_ env: [String: String]) -> String {
+        return (try? String(data: JSONEncoder().encode(env), encoding: .utf8)) ?? "{}"
     }
 
-    private static func decodeEnv(_ json: String) -> [String: EnvVar] {
-        struct Wire: Codable { let v: String; let sensitive: Bool }
-        guard let data = json.data(using: .utf8),
-              let wire = try? JSONDecoder().decode([String: Wire].self, from: data) else { return [:] }
-        return wire.mapValues { EnvVar(value: $0.v, sensitive: $0.sensitive) }
+    private static func decodeEnv(_ json: String) -> [String: String] {
+        guard let data = json.data(using: .utf8) else { return [:] }
+        if let plain = try? JSONDecoder().decode([String: String].self, from: data) {
+            return plain
+        }
+        // Backward-compatible read for rows written before EnvVar.sensitive was retired.
+        struct LegacyWire: Decodable { let v: String }
+        if let legacy = try? JSONDecoder().decode([String: LegacyWire].self, from: data) {
+            return legacy.mapValues(\.v)
+        }
+        return [:]
     }
 
     private static func encodeIntArray(_ arr: [Int32]) -> String {

@@ -29,7 +29,7 @@ struct ProgramFormBody: View {
     @State private var trackingProgramId: Int64?
 
     private var effectivePath: String? {
-        program.environment["PATH"]?.value ?? basePath
+        program.environment["PATH"] ?? basePath
     }
 
     private var hintKey: HintKey {
@@ -578,8 +578,6 @@ struct LogGroup: View {
         switch program.logRotatePolicy {
         case .size:
             return defaultSummary + String(localized: "按 \(byteSummary) 轮转，保留 \(program.logBackups) 份")
-        case .onRestart:
-            return defaultSummary + String(localized: "重启时轮转，保留 \(program.logBackups) 份")
         case .never:
             return defaultSummary + String(localized: "不轮转")
         }
@@ -622,7 +620,6 @@ struct LogGroup: View {
             FormRow(label: String(localized: "轮转策略"), changed: program.logRotatePolicy != defaults.logRotatePolicy) {
                 Picker("", selection: $program.logRotatePolicy) {
                     Text("按大小").tag(LogRotatePolicy.size)
-                    Text("重启时").tag(LogRotatePolicy.onRestart)
                     Text(String(localized: "不轮转")).tag(LogRotatePolicy.never)
                 }
                 .labelsHidden()
@@ -814,7 +811,7 @@ struct EnvironmentEditor: View {
                 Label(message, systemImage: "exclamationmark.circle.fill")
                     .font(.caption).foregroundStyle(ThemePalette.failure)
             }
-            Text("每行一个 KEY=VALUE，覆盖登录环境中的同名变量。变量名前加 * 标记敏感值，导出时打码。")
+            Text("每行一个 KEY=VALUE，覆盖登录环境中的同名变量。")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }

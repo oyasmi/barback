@@ -62,14 +62,6 @@ struct StatusPanelView: View {
                 GlyphButton(systemImage: "ellipsis.circle", help: String(localized: "更多")) { model.showAppMenu() }
             }
 
-            if snapshot.recoveredCount > 0 {
-                noticeStrip(
-                    String(localized: "上次异常退出，已接管 \(snapshot.recoveredCount) 个仍在运行的进程"),
-                    color: StatusStyle.transitioning,
-                    onDismiss: { model.dismissRecoveryNotice() }
-                )
-            }
-
             if model.isSearchable {
                 searchField
             }
@@ -137,28 +129,6 @@ struct StatusPanelView: View {
             RoundedRectangle(cornerRadius: 6, style: .continuous)
                 .strokeBorder(ThemePalette.hairline, lineWidth: 0.5)
         )
-    }
-
-    /// design.md §3.7 step 7 says this notice appears *once*. It has no natural expiry —
-    /// `recoveredCount` is fixed for the life of the process — so without a way to dismiss it
-    /// the strip reappeared on every single panel open until the app was quit.
-    private func noticeStrip(_ text: String, color: Color, onDismiss: (() -> Void)? = nil) -> some View {
-        HStack(spacing: 5) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 10))
-            Text(text)
-                .font(.system(size: 11))
-                .lineLimit(2)
-            Spacer(minLength: 0)
-            if let onDismiss {
-                GlyphButton(systemImage: "xmark", help: String(localized: "知道了"), tint: color, action: onDismiss)
-            }
-        }
-        .foregroundStyle(color)
-        .padding(.horizontal, 7)
-        .padding(.vertical, 4)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(ThemePalette.softBackground(for: color)))
-        .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous).strokeBorder(ThemePalette.softBorder(for: color), lineWidth: 0.75))
     }
 
     // MARK: - List
@@ -298,7 +268,7 @@ struct StatusPanelView: View {
             }
             Text("还没有托管任何程序")
                 .font(.system(size: 13, weight: .semibold))
-            Text("在配置窗口新建服务或一次性命令，\n也可以从 supervisor 配置粘贴导入。")
+            Text("在配置窗口新建服务或一次性命令。")
                 .font(.system(size: 11))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)

@@ -11,13 +11,27 @@ struct StoreTests {
 
     @Test func insertAndFetchProgramRoundTrips() throws {
         let store = try makeStore()
-        var program = Program(name: "svc1", kind: .service, command: "/bin/true", environment: ["FOO": EnvVar(value: "bar", sensitive: true)])
+        var program = Program(name: "svc1", kind: .service, command: "/bin/true", environment: ["FOO": "bar"])
         let id = try store.insertProgram(program)
         program.id = id
         let fetched = try store.fetchProgram(id: id)
         #expect(fetched?.name == "svc1")
-        #expect(fetched?.environment["FOO"]?.value == "bar")
-        #expect(fetched?.environment["FOO"]?.sensitive == true)
+        #expect(fetched?.environment["FOO"] == "bar")
+    }
+
+    @Test func decodesLegacyEnvWireFormatAndOnRestartPolicy() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dbPath = dir.appendingPathComponent("legacy-env.db").path
+        let backupsDir = dir.appendingPathComponent("backups").path
+        let store = try Store(dbPath: dbPath, backupsDir: backupsDir)
+        let id = try store.insertProgram(Program(name: "svc-legacy", kind: .service, command: "/bin/true"))
+        let db = try SQLiteDatabase(path: dbPath)
+        try db.exec(#"UPDATE program SET env_json = '{"FOO":{"v":"secret","sensitive":true}}', log_rotate_policy = 'onRestart' WHERE id = \#(id)"#)
+        db.close()
+        let fetched = try store.fetchProgram(id: id)
+        #expect(fetched?.environment["FOO"] == "secret")
+        #expect(fetched?.logRotatePolicy == .size)
     }
 
     @Test func liveTableRoundTrips() throws {
@@ -173,7 +187,8 @@ struct StoreTests {
         try store.finalizeRun(id: finishedId, endedAt: Date(), exitCode: 0, termSignal: nil, outcome: .succeeded)
         _ = try store.insertRun(RunRecord(programId: id, trigger: .manual)) // still running: ended_at is NULL
 
-        _ = try store.deleteRuns(programId: id, outcome: nil)
+        let completed = try store.completedRuns(programId: id, outcome: nil)
+        _ = try store.deleteRuns(records: completed)
         let remaining = try store.fetchRuns(programId: id, limit: 10)
         #expect(remaining.count == 1)
         #expect(remaining[0].endedAt == nil)
@@ -226,7 +241,7 @@ struct StoreTests {
         let original = try store.insertRun(RunRecord(programId: id, trigger: .manual,
             startedAt: Date(timeIntervalSince1970: 1), endedAt: Date(timeIntervalSince1970: 2), outcome: .succeeded))
         let approved = try store.completedRuns(programId: id, outcome: nil)
-        _ = try store.deleteRuns(programId: id, outcome: nil)
+        _ = try store.deleteRuns(records: approved)
         let reused = try store.insertRun(RunRecord(programId: id, trigger: .manual,
             startedAt: Date(timeIntervalSince1970: 3), endedAt: Date(timeIntervalSince1970: 4), outcome: .succeeded))
         #expect(reused == original)

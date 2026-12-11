@@ -11,13 +11,11 @@ public struct SpawnedProcess: Sendable, Equatable {
 
 public enum ProcessHostError: Error, LocalizedError, Equatable {
     case posixSpawnFailed(Int32)
-    case cannotOpenLog(String)
     case invalidCommand
 
     public var errorDescription: String? {
         switch self {
         case .posixSpawnFailed(let code): return String(localized: "posix_spawn 失败：\(String(cString: strerror(code)))")
-        case .cannotOpenLog(let path): return String(localized: "无法打开日志文件：\(path)")
         case .invalidCommand: return String(localized: "命令无法解析")
         }
     }
@@ -135,23 +133,20 @@ public enum ProcessHost {
     }
 
     public static func signal(pid: Int32, pgid: Int32?, name: String, asGroup: Bool) {
-        let sig = signalNumber(name)
+        deliver(signal: signalNumber(name), pid: pid, pgid: pgid, asGroup: asGroup)
+    }
+
+    public static func sendKill(pid: Int32, pgid: Int32?, asGroup: Bool) {
+        deliver(signal: SIGKILL, pid: pid, pgid: pgid, asGroup: asGroup)
+    }
+
+    private static func deliver(signal sig: Int32, pid: Int32, pgid: Int32?, asGroup: Bool) {
         if asGroup, let pgid {
             guard pgid > 0 else { return }
             Darwin.kill(-pgid, sig)
         } else {
             guard pid > 0 else { return }
             Darwin.kill(pid, sig)
-        }
-    }
-
-    public static func sendKill(pid: Int32, pgid: Int32?, asGroup: Bool) {
-        if asGroup, let pgid {
-            guard pgid > 0 else { return }
-            Darwin.kill(-pgid, SIGKILL)
-        } else {
-            guard pid > 0 else { return }
-            Darwin.kill(pid, SIGKILL)
         }
     }
 

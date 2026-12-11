@@ -3,9 +3,8 @@ import SwiftUI
 import BarbackCore
 import UserNotifications
 
-/// Owns every non-status-bar window. Windows are created lazily on first show and kept
-/// around (design.md §6.6 windows are opened on demand); closing a log window tears down
-/// its file-watching per §4 "关窗即停止监听".
+/// Owns every non-status-bar window. Windows are created lazily on first show and torn
+/// down on close (design.md §6.6); closing a log window stops its file-watching per §4.
 @MainActor
 final class WindowController: NSObject, NSWindowDelegate {
     private let appState: AppState
@@ -15,7 +14,6 @@ final class WindowController: NSObject, NSWindowDelegate {
     private var historyModel: HistoryWindowModel?
     private var eventsWindow: NSWindow?
     private var preferencesWindow: NSWindow?
-    private var importWindow: NSWindow?
     private var logWindows: [Int64: NSWindow] = [:]
     /// Quits and relaunches Barback (偏好设置 「立即重启」); installed by `AppDelegate`, which
     /// owns termination.
@@ -59,8 +57,7 @@ final class WindowController: NSObject, NSWindowDelegate {
             model: model,
             appState: appState,
             onShowLog: { [weak self] in self?.showLogWindow(programId: $0) },
-            onShowHistory: { [weak self] in self?.showHistoryWindow(programId: $0) },
-            onShowImport: { [weak self] in self?.showImportWindow() }
+            onShowHistory: { [weak self] in self?.showHistoryWindow(programId: $0) }
         )
         let window = makeWindow(title: String(localized: "配置"), size: NSSize(width: 980, height: 680), autosaveName: "barback.config", content: view)
         window.minSize = NSSize(width: 840, height: 560)
@@ -154,18 +151,6 @@ final class WindowController: NSObject, NSWindowDelegate {
         }
         NSApp.activate()
         preferencesWindow?.makeKeyAndOrderFront(nil)
-    }
-
-    func showImportWindow() {
-        if importWindow == nil {
-            let view = ImportWindowView(appState: appState, onClose: { [weak self] in self?.importWindow?.close() })
-            let window = makeWindow(title: String(localized: "从 supervisor 粘贴导入"), size: NSSize(width: 720, height: 560), autosaveName: "barback.import", content: view)
-            window.minSize = NSSize(width: 560, height: 440)
-            window.delegate = self
-            importWindow = window
-        }
-        NSApp.activate()
-        importWindow?.makeKeyAndOrderFront(nil)
     }
 
     func confirmRun(programId: Int64) {
@@ -268,10 +253,6 @@ final class WindowController: NSObject, NSWindowDelegate {
         }
         if window === preferencesWindow {
             preferencesWindow = nil
-            window.contentViewController = nil
-        }
-        if window === importWindow {
-            importWindow = nil
             window.contentViewController = nil
         }
         if let id = logWindows.first(where: { $0.value === window })?.key {

@@ -28,6 +28,7 @@ struct LogViewerView: View {
     let programName: String
     let path: String
     var run: RunRecord?
+    var onClose: (() -> Void)? = nil
 
     @StateObject private var model: LogTailModel
     @State private var filterText = ""
@@ -41,10 +42,11 @@ struct LogViewerView: View {
 
     private var isLive: Bool { run == nil || run?.endedAt == nil }
 
-    init(programName: String, path: String, run: RunRecord? = nil) {
+    init(programName: String, path: String, run: RunRecord? = nil, onClose: (() -> Void)? = nil) {
         self.programName = programName
         self.path = path
         self.run = run
+        self.onClose = onClose
         _automaticallyScrolls = State(initialValue: run == nil || run?.endedAt == nil)
         _model = StateObject(wrappedValue: LogTailModel(path: path))
     }
@@ -60,6 +62,10 @@ struct LogViewerView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
+                if let onClose {
+                    Button("关闭", action: onClose)
+                        .keyboardShortcut(.cancelAction)
+                }
             }.padding(.horizontal, 12).padding(.top, 10)
             HStack(spacing: 10) {
                 if isLive {

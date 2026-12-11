@@ -96,8 +96,8 @@ final class SupervisorHarness {
     func runs(_ id: Int64, timeout: TimeInterval = 3) -> [RunRecord] {
         let box = Box<[RunRecord]>()
         let semaphore = DispatchSemaphore(value: 0)
-        supervisor.fetchRuns(programId: id, limit: 100) { runs in
-            box.value = runs
+        supervisor.fetchHistory(programId: id, outcome: nil, limit: 100) { result in
+            if case .success(let page) = result { box.value = page.runs }
             semaphore.signal()
         }
         guard semaphore.wait(timeout: .now() + timeout) == .success else { return [] }
@@ -141,16 +141,12 @@ final class SupervisorHarness {
         waitUntil(timeout: timeout) { flag.value == true }
     }
 
-    func waitForRecoveryNoticeCleared(timeout: TimeInterval = 3) -> Bool {
-        waitUntil(timeout: timeout) { self.snapshot()?.recoveredCount == 0 }
-    }
-
     // MARK: - Teardown
 
     /// Kills anything still running and removes the scratch directory. Tests call this from a
     /// `defer` so a failed assertion can't leave a `sleep 30` behind.
     func cleanup() {
-        supervisor.suspendCronForSleep()
+        supervisor.prepareForSleep()
         // Going through `stopAll` rather than straight to SIGKILL matters: a bare kill looks
         // like an unexpected exit, and an `autorestart` service would be respawned — into a
         // log directory this method is about to delete.

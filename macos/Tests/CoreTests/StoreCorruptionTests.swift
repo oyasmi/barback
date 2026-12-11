@@ -36,7 +36,7 @@ struct StoreCorruptionTests {
         #expect(programs.map(\.name) == ["kept"])
         #expect(programs[0].runTotal == 0)
         #expect(programs[0].id != 0)
-        #expect(try recovered.fetchAllRuns().isEmpty)
+        #expect(try recovered.fetchHistory(programId: nil, outcome: nil).runs.isEmpty)
         let parent = (paths.db as NSString).deletingLastPathComponent
         let quarantined = try FileManager.default.contentsOfDirectory(atPath: parent).filter { $0.hasPrefix("test.db.corrupt-") }
         #expect(quarantined.count == 1)

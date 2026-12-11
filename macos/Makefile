@@ -1,9 +1,11 @@
-.PHONY: all build test run check-strings sign clean
+.PHONY: all bundle build test run check-strings sign clean
 
 # Default: build dist/Barback.app and dist/Barback-<version>-<arch>.dmg (arm64, design.md §8.5).
-all:
-	Scripts/build.sh
+all: bundle
 	Scripts/package.sh
+
+bundle:
+	Scripts/build.sh
 
 # Debug build of everything (library + app + test fixtures) — for development only.
 build:
@@ -25,10 +27,8 @@ check-strings:
 
 # Sign (Developer ID + Hardened Runtime), notarize and staple the dist/*.dmg.
 # Requires DEVELOPER_ID_APPLICATION to be set in the environment.
-# `all`'s own package.sh run only produces the ad-hoc-signed DMG build.sh needs to exist at
-# all — sign-notarize.sh repackages it itself from the Developer ID–signed app before
-# submitting, so what gets notarized/stapled is never the pre-signing copy (R07).
-sign: all
+# Depends on `bundle` (not `all`) so we don't build and immediately discard an unsigned DMG.
+sign: bundle
 	Scripts/sign-notarize.sh
 
 clean:

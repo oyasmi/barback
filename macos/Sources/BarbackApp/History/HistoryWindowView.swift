@@ -104,7 +104,23 @@ struct HistoryWindowView: View {
         .onDisappear { model.stop() }
         .onChange(of: model.selectedProgramId) { viewingRun = nil }
         .sheet(item: $viewingRun) { run in
-            RunOutputSheet(run: run, programName: programName(run.programId))
+            Group {
+                if let path = run.logPath {
+                    LogViewerView(programName: programName(run.programId), path: path, run: run, onClose: { viewingRun = nil })
+                } else {
+                    VStack(spacing: 0) {
+                        HStack {
+                            Text(programName(run.programId)).font(.headline)
+                            Spacer()
+                            Button("关闭") { viewingRun = nil }
+                                .keyboardShortcut(.cancelAction)
+                        }.padding()
+                        Divider()
+                        ContentUnavailableView("无输出文件", systemImage: "doc")
+                    }
+                }
+            }
+            .frame(width: 720, height: 480)
         }
         .alert("清理这些执行记录？", isPresented: clearPrompt, presenting: model.clearPlan) { plan in
             Button("清理", role: .destructive) { model.clear(plan) }
@@ -140,50 +156,4 @@ struct HistoryWindowView: View {
         f.dateFormat = "yyyy-MM-dd HH:mm:ss"
         return f
     }()
-}
-
-private struct RunOutputSheet: View {
-    let run: RunRecord
-    let programName: String
-    @Environment(\.dismiss) private var dismiss
-    @AppStorage(Preferences.Key.logFontSize) private var fontSize = 11.0
-    @State private var automaticallyScrolls: Bool
-    @StateObject private var model: LogTailModel
-
-    init(run: RunRecord, programName: String) {
-        self.run = run
-        self.programName = programName
-        _automaticallyScrolls = State(initialValue: run.endedAt == nil)
-        _model = StateObject(wrappedValue: LogTailModel(path: run.logPath ?? ""))
-    }
-
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(programName).font(.headline)
-                    Text("\(StatusStyle.timestamp(run.startedAt)) · #\(run.id)")
-                        .font(.caption).foregroundStyle(.secondary)
-                }
-                Spacer()
-                Button("关闭") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-            }.padding()
-            Divider()
-            if run.logPath != nil {
-                LogTextView(model: model, revision: model.revision, fontSize: fontSize,
-                            automaticallyScrolls: $automaticallyScrolls)
-                Text(model.loadedRangeDescription)
-                    .font(.caption).foregroundStyle(.secondary).padding(8)
-            } else {
-                ContentUnavailableView("无输出文件", systemImage: "doc")
-            }
-        }
-        .frame(width: 680, height: 440)
-        .onAppear {
-            guard run.logPath != nil else { return }
-            if run.endedAt == nil { model.start() } else { model.loadOnce() }
-        }
-        .onDisappear { model.stop() }
-    }
 }

@@ -4,13 +4,12 @@ import BarbackCore
 import UserNotifications
 
 @MainActor
-final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class AppDelegate: NSObject, NSApplicationDelegate {
     private var store: Store!
     private var supervisor: Supervisor!
     private var appState: AppState!
     private var statusItemController: StatusItemController!
     private var windowController: WindowController!
-    private var onboardingWindow: NSWindow?
     private var termination = TerminationCoordinator()
     /// Last time each (program, notification kind) pair was posted, for APP-4 debouncing.
     private var lastNotified: [String: Date] = [:]
@@ -51,10 +50,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         }
 
         supervisor = Supervisor(store: store)
-        appState = AppState(supervisor: supervisor, store: store)
+        appState = AppState(supervisor: supervisor)
         windowController = WindowController(appState: appState)
         windowController.relaunchHandler = { [weak self] in self?.relaunch() }
-        NSApp.mainMenu = AppMenuBuilder.buildMainMenu(appState: appState, windowController: windowController)
+        NSApp.mainMenu = AppMenuBuilder.buildMainMenu(windowController: windowController)
         statusItemController = StatusItemController(appState: appState)
         statusItemController.windowController = windowController
 
@@ -97,46 +96,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         )
 
         supervisor.bootstrap(autostart: autostart)
-
-        if !hasCompletedOnboarding {
-            showOnboarding()
-        }
-    }
-
-    private var hasCompletedOnboarding: Bool {
-        get { UserDefaults.standard.bool(forKey: "barback.onboarded") }
-        set { UserDefaults.standard.set(newValue, forKey: "barback.onboarded") }
-    }
-
-    private func showOnboarding() {
-        let view = OnboardingWindowView(
-            onOpenConfig: { [weak self] in self?.windowController.showConfigWindow() },
-            onOpenImport: { [weak self] in self?.windowController.showImportWindow() },
-            onFinish: { [weak self] in
-                self?.hasCompletedOnboarding = true
-                self?.onboardingWindow?.close()
-            }
-        )
-        let hosting = NSHostingController(rootView: view)
-        let window = NSWindow(contentViewController: hosting)
-        window.title = String(localized: "欢迎使用 Barback")
-        window.styleMask = [.titled, .closable]
-        window.center()
-        window.isReleasedWhenClosed = false
-        // Closing with the red button counts as having seen it. Only 「完成」 wrote the flag
-        // before, so anyone who dismissed the window any other way got the welcome sheet
-        // again on every single launch, forever (UJ-1: "一次性欢迎窗口").
-        window.delegate = self
-        onboardingWindow = window
-        NSApp.activate()
-        window.makeKeyAndOrderFront(nil)
-    }
-
-    /// Also covers 「完成」, which closes the window itself — the flag is idempotent.
-    func windowWillClose(_ notification: Notification) {
-        guard (notification.object as? NSWindow) === onboardingWindow else { return }
-        hasCompletedOnboarding = true
-        onboardingWindow = nil
     }
 
     @objc private func handleWake() {

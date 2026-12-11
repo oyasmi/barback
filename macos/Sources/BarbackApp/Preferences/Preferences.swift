@@ -37,14 +37,6 @@ enum Preferences {
         ])
     }
 
-    static var appearance: AppAppearance {
-        AppAppearance.stored()
-    }
-
-    static var menuDensity: MenuDensity {
-        MenuDensity(rawValue: UserDefaults.standard.string(forKey: Key.menuDensity) ?? "") ?? .normal
-    }
-
     static var notifyFatal: Bool { UserDefaults.standard.bool(forKey: Key.notifyFatal) }
     static var notifyRestart: Bool { UserDefaults.standard.bool(forKey: Key.notifyRestart) }
     static var notifyOneshot: Bool { UserDefaults.standard.bool(forKey: Key.notifyOneshot) }
@@ -53,10 +45,5 @@ enum Preferences {
     /// (requirements.md APP-4, default 10 minutes).
     static var notifyDebounce: TimeInterval {
         TimeInterval(max(1, UserDefaults.standard.integer(forKey: Key.debounceMinutes)) * 60)
-    }
-
-    static var logFontSize: Double {
-        let stored = UserDefaults.standard.double(forKey: Key.logFontSize)
-        return stored > 0 ? stored : 11
     }
 }

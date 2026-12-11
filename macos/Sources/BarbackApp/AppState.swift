@@ -5,13 +5,11 @@ import Combine
 /// Main-thread mirror of the latest `SupervisorSnapshot`, the only state SwiftUI views read.
 @MainActor
 public final class AppState: ObservableObject {
-    @Published public var snapshot = SupervisorSnapshot(programs: [], recoveredCount: 0)
+    @Published public var snapshot = SupervisorSnapshot(programs: [])
     public let supervisor: Supervisor
-    public let store: Store
 
-    public init(supervisor: Supervisor, store: Store) {
+    public init(supervisor: Supervisor) {
         self.supervisor = supervisor
-        self.store = store
     }
 
     public func program(id: Int64) -> ProgramSnapshot? {
