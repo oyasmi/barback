@@ -279,3 +279,20 @@ struct EnvironmentSnapshotTests {
         #expect(env["SHLVL"] == nil)
     }
 }
+
+struct PathUtilTests {
+    @Test func resolveExecutableUsesExplicitDirectoryAndDefaultsNilToHome() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let script = dir.appendingPathComponent("run.sh")
+        try "#!/bin/sh\nexit 0\n".write(to: script, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: script.path)
+
+        #expect(PathUtil.resolveExecutable("./run.sh", directory: dir.path) == dir.path + "/./run.sh")
+        // With `directory == nil`, relative paths resolve against `~`, not the process cwd.
+        let missing = "./barback-nonexistent-\(UUID().uuidString)"
+        #expect(PathUtil.resolveExecutable(missing, directory: nil) == nil)
+    }
+}

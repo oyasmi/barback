@@ -758,9 +758,15 @@ struct ByteSizeField: View {
     /// `TextField(value:, format: .number)` hands back exactly those for a pasted huge number
     /// or a momentarily-empty field mid-edit, which used to crash the whole app instead of
     /// just rejecting that keystroke (R12).
-    private static func clampedBytes(_ raw: Double) -> Int64 {
-        guard raw.isFinite else { return 0 }
-        let clamped = max(0, min(raw, Double(Int64.max)))
+    /// Note that `Double(Int64.max)` rounds up to `2^63` (which is `Int64.max + 1`) because
+    /// IEEE 754 `Double` only has 53 bits of significand; clamping against `.nextDown` keeps
+    /// the converted value strictly representable by `Int64`.
+    static let maxRepresentableBytes = Double(Int64.max).nextDown
+
+    static func clampedBytes(_ raw: Double) -> Int64 {
+        guard !raw.isNaN else { return 0 }
+        if raw.isInfinite { return raw > 0 ? Int64(maxRepresentableBytes) : 0 }
+        let clamped = max(0, min(raw, maxRepresentableBytes))
         return Int64(clamped.rounded(.towardZero))
     }
 

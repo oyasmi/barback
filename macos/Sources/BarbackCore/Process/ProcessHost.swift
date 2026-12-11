@@ -49,23 +49,42 @@ public enum ProcessHost {
         // executable that is, in either direction (ex-F41, R10).
         let resolvedExecutable = useShell ? executable : (PathUtil.resolveExecutable(executable, directory: directory, pathEnv: environment["PATH"]) ?? executable)
 
+        // Ensure source descriptors are >= 3 before wiring 0/1/2 via posix_spawn file actions;
+        // otherwise `addopen(0, "/dev/null")` or `adddup2(outFD, 1)` could clobber a low fd
+        // before it is duplicated to stdout/stderr.
+        var tempFDs: [Int32] = []
+        defer { for fd in tempFDs { Darwin.close(fd) } }
+        func safeSourceFD(_ fd: Int32) throws -> Int32 {
+            guard fd < 3 else { return fd }
+            let dup = Darwin.fcntl(fd, F_DUPFD_CLOEXEC, 3)
+            guard dup >= 0 else { throw ProcessHostError.posixSpawnFailed(errno) }
+            tempFDs.append(dup)
+            return dup
+        }
+        let safeOutFD = try safeSourceFD(outFD)
+        let safeErrFD = (errFD == outFD) ? safeOutFD : try safeSourceFD(errFD)
+
+        func checkSpawn(_ rc: Int32) throws {
+            guard rc == 0 else { throw ProcessHostError.posixSpawnFailed(rc) }
+        }
+
         let fileActionsPtr = UnsafeMutablePointer<posix_spawn_file_actions_t?>.allocate(capacity: 1)
         defer { fileActionsPtr.deallocate() }
-        posix_spawn_file_actions_init(fileActionsPtr)
+        try checkSpawn(posix_spawn_file_actions_init(fileActionsPtr))
         defer { posix_spawn_file_actions_destroy(fileActionsPtr) }
 
-        posix_spawn_file_actions_addopen(fileActionsPtr, 0, "/dev/null", O_RDONLY, 0)
-        posix_spawn_file_actions_adddup2(fileActionsPtr, outFD, 1)
-        posix_spawn_file_actions_adddup2(fileActionsPtr, errFD, 2)
+        try checkSpawn(posix_spawn_file_actions_addopen(fileActionsPtr, 0, "/dev/null", O_RDONLY, 0))
+        try checkSpawn(posix_spawn_file_actions_adddup2(fileActionsPtr, safeOutFD, 1))
+        try checkSpawn(posix_spawn_file_actions_adddup2(fileActionsPtr, safeErrFD, 2))
 
-        if let directory {
-            let expanded = PathUtil.expandTilde(directory)
-            posix_spawn_file_actions_addchdir_np(fileActionsPtr, expanded)
-        }
+        // `directory == nil` defaults to `~` (design.md §3.5) rather than inheriting Barback's
+        // own cwd (which is read-only `/` when launched from Finder/LaunchServices).
+        let effectiveDirectory = directory.map(PathUtil.expandTilde) ?? PathUtil.homeDirectory()
+        try checkSpawn(posix_spawn_file_actions_addchdir_np(fileActionsPtr, effectiveDirectory))
 
         let attrPtr = UnsafeMutablePointer<posix_spawnattr_t?>.allocate(capacity: 1)
         defer { attrPtr.deallocate() }
-        posix_spawnattr_init(attrPtr)
+        try checkSpawn(posix_spawnattr_init(attrPtr))
         defer { posix_spawnattr_destroy(attrPtr) }
         var flags: Int16 = Int16(POSIX_SPAWN_SETSID)
         flags |= Int16(POSIX_SPAWN_SETSIGDEF)
@@ -76,14 +95,14 @@ public enum ProcessHost {
         // descriptor onto Barback's own database (ex-F44, design.md §1 fault isolation).
         // 0/1/2 stay open regardless, since the file actions above explicitly target them.
         flags |= Int16(POSIX_SPAWN_CLOEXEC_DEFAULT)
-        posix_spawnattr_setflags(attrPtr, flags)
+        try checkSpawn(posix_spawnattr_setflags(attrPtr, flags))
 
         var defaultSignals = sigset_t()
         sigfillset(&defaultSignals)
-        posix_spawnattr_setsigdefault(attrPtr, &defaultSignals)
+        try checkSpawn(posix_spawnattr_setsigdefault(attrPtr, &defaultSignals))
         var emptyMask = sigset_t()
         sigemptyset(&emptyMask)
-        posix_spawnattr_setsigmask(attrPtr, &emptyMask)
+        try checkSpawn(posix_spawnattr_setsigmask(attrPtr, &emptyMask))
 
         var cArgs: [UnsafeMutablePointer<CChar>?] = argv.map { strdup($0) }
         cArgs.append(nil)

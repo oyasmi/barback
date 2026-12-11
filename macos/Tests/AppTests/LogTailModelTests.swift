@@ -111,4 +111,38 @@ struct LogTailModelTests {
         #expect(filtered.count == 2)
         #expect(filtered.text == "alpha\nALPHA2")
     }
+
+    @Test func finishFollowingFlushesTrailingBytesWrittenInsideThrottleWindow() async throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("oneshot.log")
+        try "start\n".write(to: file, atomically: false, encoding: .utf8)
+        let model = LogTailModel(path: file.path)
+        model.start()
+        #expect(model.text == "start\n")
+
+        // Write final output and stop immediately — well inside the 100ms fs-event throttle window.
+        try append("final line\n", to: file)
+        model.finishFollowing()
+        #expect(model.text == "start\nfinal line\n")
+
+        // Subsequent writes after finishing must not be observed.
+        try append("late\n", to: file)
+        try await Task.sleep(nanoseconds: 180_000_000)
+        #expect(model.text == "start\nfinal line\n")
+    }
+
+    @Test func finishFollowingLoadsFileCreatedRightBeforeExit() throws {
+        let dir = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appendingPathComponent("short-run.log")
+        let model = LogTailModel(path: file.path)
+        model.start()
+        #expect(!model.fileAvailable)
+
+        try "quick output\n".write(to: file, atomically: false, encoding: .utf8)
+        model.finishFollowing()
+        #expect(model.fileAvailable)
+        #expect(model.text == "quick output\n")
+    }
 }

@@ -54,4 +54,36 @@ struct ProcessHostTests {
         try await Task.sleep(nanoseconds: 300_000_000)
         #expect(!ProcessHost.verifyAlive(pid: spawned.pid, expectedStartTime: spawned.startTime))
     }
+
+    @Test func spawnWithNilDirectoryDefaultsToHomeDirectory() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+
+        let outPath = dir.appendingPathComponent("pwd.out").path
+        let outFD = open(outPath, O_WRONLY | O_CREAT | O_TRUNC, 0o600)
+        #expect(outFD >= 0)
+        defer { close(outFD) }
+
+        let spawned = try ProcessHost.spawn(
+            command: "/bin/pwd",
+            useShell: false,
+            directory: nil,
+            environment: [:],
+            outFD: outFD,
+            errFD: outFD
+        )
+        let watcher = ExitWatcher(queue: .global())
+        let exited = await withCheckedContinuation { (continuation: CheckedContinuation<BarbackCore.ExitStatus, Never>) in
+            watcher.register(pid: spawned.pid, isOwnChild: true) { status in
+                continuation.resume(returning: status)
+            }
+        }
+        #expect(exited.code == 0)
+
+        let actual = try String(contentsOfFile: outPath, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedActual = URL(fileURLWithPath: actual).resolvingSymlinksInPath().path
+        let resolvedHome = URL(fileURLWithPath: PathUtil.homeDirectory()).resolvingSymlinksInPath().path
+        #expect(resolvedActual == resolvedHome)
+    }
 }

@@ -69,6 +69,14 @@ final class LogTailModel: ObservableObject {
         reader.stopSync()
     }
 
+    /// Stops watching and drains any final bytes written inside the 100ms fs-event throttle
+    /// window so short-lived runs never lose their trailing output when `isLive` flips false.
+    func finishFollowing() {
+        if let update = reader.stopAndFlushSync() {
+            apply(update)
+        }
+    }
+
     func resumeFollowing() {
         let update = reader.startAndLoadSync { [weak self] update in
             DispatchQueue.main.async {
@@ -248,6 +256,19 @@ final class LogTailModel: ObservableObject {
 
         func stopSync() {
             ioQueue.sync { teardownLocked() }
+        }
+
+        func stopAndFlushSync() -> Update? {
+            ioQueue.sync {
+                teardownLocked()
+                guard let inode = Self.inodeOf(path) else {
+                    return lastInode != nil ? loadTailLocked() : nil
+                }
+                if lastInode != inode {
+                    return loadTailLocked()
+                }
+                return appendNewDataLocked()
+            }
         }
 
         func stopAsync() {

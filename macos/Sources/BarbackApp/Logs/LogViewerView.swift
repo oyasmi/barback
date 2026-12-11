@@ -119,7 +119,7 @@ struct LogViewerView: View {
         }
         .onChange(of: isLive) { _, live in
             if live && !isPaused { model.resumeFollowing() }
-            else if !live { model.stop() }
+            else if !live { model.finishFollowing() }
         }
         .onDisappear { model.stop() }
         .task(id: filterText) {

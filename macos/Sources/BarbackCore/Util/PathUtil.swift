@@ -22,7 +22,7 @@ public enum PathUtil {
 
         if token.contains("/") {
             let base = token.hasPrefix("/") || token.hasPrefix("~") ? expandTilde(token) :
-                (directory.map { expandTilde($0) } ?? fm.currentDirectoryPath) + "/" + token
+                (directory.map { expandTilde($0) } ?? homeDirectory()) + "/" + token
             return isExecutableFile(base) ? base : nil
         }
 

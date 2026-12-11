@@ -11,14 +11,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var statusItemController: StatusItemController!
     private var windowController: WindowController!
     private var onboardingWindow: NSWindow?
-    private var isTerminating = false
-    /// Set by `relaunch()`: the quit that follows starts the relaunch helper once shutdown
-    /// completes. Cleared again if that quit is cancelled, so a later ordinary quit does not
-    /// relaunch.
-    private var relaunchAfterTermination = false
-    /// The relaunch alert already warned that running programs will be stopped, which makes
-    /// the running-one-shot confirmation redundant for that quit.
-    private var stoppingProgramsConfirmed = false
+    private var termination = TerminationCoordinator()
     /// Last time each (program, notification kind) pair was posted, for APP-4 debouncing.
     private var lastNotified: [String: Date] = [:]
 
@@ -242,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     /// every managed process is stopped, and autostart services come back with the new
     /// instance — followed by a fresh launch.
     private func relaunch() {
-        guard !isTerminating, AppRelauncher.isAvailable else { return }
+        guard termination.canStartRelaunch, AppRelauncher.isAvailable else { return }
         let activeCount = appState.snapshot.programs.filter(\.isActive).count
         if activeCount > 0 {
             let alert = NSAlert()
@@ -255,18 +248,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             NSApp.activate()
             guard alert.runModal() == .alertFirstButtonReturn else { return }
         }
-        relaunchAfterTermination = true
-        stoppingProgramsConfirmed = activeCount > 0
+        termination.armRelaunch(stoppingProgramsConfirmed: activeCount > 0)
         NSApp.terminate(nil)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard !isTerminating else { return .terminateNow }
+        guard termination.beginQuitRequest() else {
+            // A quit prompt or graceful shutdown is already in progress; keep waiting for it
+            // rather than returning `.terminateNow` and bypassing SIGTERM/SIGKILL cleanup.
+            return .terminateLater
+        }
 
         supervisor.hasActiveOneshots { [weak self] hasActive in
             DispatchQueue.main.async {
                 guard let self else { return }
-                if hasActive && !self.stoppingProgramsConfirmed {
+                if self.termination.needsActiveOneshotConfirmation(hasActiveOneshots: hasActive) {
                     let alert = NSAlert()
                     alert.messageText = String(localized: "有一次性命令正在执行")
                     alert.informativeText = String(localized: "退出将终止它们。")
@@ -276,21 +272,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
                     alert.buttons[1].keyEquivalent = "\r"
                     NSApp.activate()
                     guard alert.runModal() == .alertFirstButtonReturn else {
-                        self.relaunchAfterTermination = false
+                        self.termination.cancelQuit()
                         NSApp.reply(toApplicationShouldTerminate: false)
                         return
                     }
                 }
-                self.isTerminating = true
+                self.termination.beginShutdown()
                 let progressWindow = TerminationProgressWindow.show()
                 self.supervisor.stopAllForTermination {
                     progressWindow.close()
-                    if self.relaunchAfterTermination { AppRelauncher.spawnHelper() }
+                    if self.termination.shouldRelaunchAfterShutdown { AppRelauncher.spawnHelper() }
                     NSApp.reply(toApplicationShouldTerminate: true)
                 }
             }
         }
         return .terminateLater
+    }
+}
+
+/// Pure state coordinator for `AppDelegate` termination/relaunch flow so re-entrant `⌘Q`
+/// requests during confirmation or graceful shutdown never bypass process cleanup.
+struct TerminationCoordinator {
+    enum Phase: Equatable {
+        case idle
+        case checkingOrPrompting
+        case shuttingDown
+    }
+
+    private(set) var phase: Phase = .idle
+    private(set) var relaunchAfterTermination = false
+    private(set) var stoppingProgramsConfirmed = false
+
+    var canStartRelaunch: Bool { phase == .idle }
+    var shouldRelaunchAfterShutdown: Bool { relaunchAfterTermination }
+
+    mutating func armRelaunch(stoppingProgramsConfirmed: Bool) {
+        relaunchAfterTermination = true
+        self.stoppingProgramsConfirmed = stoppingProgramsConfirmed
+    }
+
+    /// Returns `true` if the caller should run the quit check/shutdown flow, or `false` if a
+    /// quit is already in flight and the caller should simply return `.terminateLater`.
+    mutating func beginQuitRequest() -> Bool {
+        guard phase == .idle else { return false }
+        phase = .checkingOrPrompting
+        return true
+    }
+
+    func needsActiveOneshotConfirmation(hasActiveOneshots: Bool) -> Bool {
+        hasActiveOneshots && !stoppingProgramsConfirmed
+    }
+
+    mutating func cancelQuit() {
+        phase = .idle
+        relaunchAfterTermination = false
+        stoppingProgramsConfirmed = false
+    }
+
+    mutating func beginShutdown() {
+        phase = .shuttingDown
     }
 }
 
